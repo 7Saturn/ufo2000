@@ -11,23 +11,27 @@ what you would like to see changed or updated here.
 == Getting started
 ==============================================================================
 
-First you need to get the latest sources of the game. We are using Subversion
-(http://subversion.tigris.org) as a version control system. It is very similar
-to CVS, so if you are familiar with CVS, you will have no problems using it.
+First you need to get the latest sources of the game. We are using Git
+(https://git-scm.com/) as a version control system. Active development takes
+place in this repository:
+https://github.com/7Saturn/ufo2000
 
-Checking out your working copy of ufo2000 sources:
-# svn co https://ufo2000.svn.sourceforge.net/svnroot/ufo2000/trunk ufo2000
+It is a fork of the official repository, which is a mirror of the old
+Subversion repository and has not been changed since March 2012:
+https://github.com/ufo2000/ufo2000
+
+Getting your own copy of ufo2000 sources:
+# git clone https://github.com/7Saturn/ufo2000.git
 
 Other people may commit their changes to the repository while you are working
-with your copy of sources, so you need to update your working copy from time
-to time to keep it up to date:
-# svn up
+with your copy of sources, so you need to update your copy from time to time
+to keep it up to date:
+# git pull
 
-There is quite a comprehensive and well written book about Subversion and
-version control systems in general here: http://svnbook.red-bean.com/
+There is quite a comprehensive and well written book about Git and version
+control systems in general here: https://git-scm.com/book
 
-Compilation instruction can be found here:
-http://www.xcomufo.com/forums/index.php?showtopic=8144
+Compilation instructions can be found in the INSTALL file.
 
 Once you got familiar with compiling the game and have added some useful
 feature or fixed a bug, you may want to share your changes with the other
@@ -35,16 +39,17 @@ people and get them in the next version of the game. Please review everything
 you have changed to avoid adding bugs and breaking existing code, check that
 your code conforms to our sources formatting style described in the next
 chapter. Also any patch should be reasonably small, readable and address
-a single problem. Patches can be created with subversion using:
-# svn diff > somefile.diff
+a single problem. Patches can be created with Git using:
+# git diff > somefile.diff
 
-You can submit the patch to our bugtracker and one of the developers with
-full access to the repository can review it and commit. Also if anyone finds
-any problems with the patch, we can discuss it there before it gets committed.
+You can submit the patch to our bugtracker or open a pull request on GitHub,
+and one of the developers with full access to the repository can review it and
+commit. Also if anyone finds any problems with the patch, we can discuss it
+there before it gets committed.
 
 If you don't know where to start and what to do, you can visit our bugtracker
 and be sure to see a big list of currently open and unassigned bugs and
-feature requests: http://ufo2000.xcomufo.com/mantis/
+feature requests: https://github.com/7Saturn/ufo2000/issues
 
 ==============================================================================
 == Sources formatting style
@@ -147,8 +152,8 @@ included into ufo2000 source tree.
 ==============================================================================
 
 Some patches or other changes might be not stable enough for committing to
-SVN and need more real-world testing. Just compiling experimental build
-of the game and connecting to the main server can cause problems because
+the repository and need more real-world testing. Just compiling experimental
+build of the game and connecting to the main server can cause problems because
 starting the game against normal build user might cause all sorts of
 compatibility problems.
 
@@ -256,6 +261,10 @@ improvement to the code.
 ==============================================================================
 == Version numbers and release management
 ==============================================================================
+
+Note: This section describes how releases were made while the sources were kept
+in Subversion. Git does not have revision numbers, so this numbering ends with
+version 0.9.1176. How new versions get their numbers still has to be defined.
 
 Every ufo2000 release uses three part version number convention: major.minor.svnrev
 
