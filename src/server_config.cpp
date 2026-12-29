@@ -240,7 +240,7 @@ void server_log(const char *fmt, ...)
     char timebuf[1000];
     strftime(timebuf, 1000, "%d/%m/%Y %H:%M:%S", t);
 #ifndef WIN32
-    snprintf(timebuf + strlen(timebuf), sizeof(timebuf), " [%d]", getpid());
+    snprintf(timebuf + strlen(timebuf), sizeof(timebuf) - strlen(timebuf), " [%d]", getpid());
 #endif
     va_list arglist;
     va_start(arglist, fmt);
