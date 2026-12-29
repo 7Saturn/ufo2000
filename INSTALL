@@ -41,6 +41,9 @@ for use in the game though.
 
      http://ufo2000.xcomufo.com/files/mingw-libs.zip
 
+   If you compile the libraries yourself, build static versions of them,
+   because the exe files are linked statically.
+
    After you have all the libraries installed, unpack archive with
    the sources of the game, enter the directory that will be created 
    and just type 'make' from the command line.
@@ -66,10 +69,11 @@ for use in the game though.
 1) Check if you have all the needed libraries installed and install them
    if necessery. The game requires a lot of libraries, but most of them are 
    usually already preinstalled: expat, zlib, libpng, ogg vorbis, freetype2. 
+   You also need pkg-config, which is used to find freetype2.
    
    Less 'standard' libraries you may have troubles with are listed below:
    
-   Allegro library version 4.2.x
+   Allegro library version 4.2.x or 4.4.x (version 5 is not compatible with the game!)
      can be found at http://www.talula.demon.co.uk/allegro/
    HawkNL network library 1.68
      can be found at http://www.hawksoft.com/hawknl/

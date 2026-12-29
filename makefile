@@ -1,7 +1,7 @@
 ##############################################################################
 # makefile for ufo2000                                                       #
 #                                                                            #
-# Compiling ufo2000: make {debug=1} {no_ttf=1} {dumbogg=1}                   #
+# Compiling ufo2000: make {debug=1} {no_ttf=1} {dumbogg=1} {no_exchndl=1}    #
 #                                                                            #
 # Define debug=1 when you want to build debug version of ufo2000             #
 #                                                                            #
@@ -24,12 +24,14 @@
 # stuff is disabled by default, but you can enable it at your own risk.      #
 #                                                                            #
 # FreeType2 library is optional too, its support can be disabled with        #
-# no_ttf=1 make command line option.                                         #
+# no_ttf=1 make command line option. On *nix systems, pkg-config is needed   #
+# to find it.                                                                #
 #                                                                            #
 # When compiling the game with Mingw (either native or a crosscompiler), it  #
 # is possible to use a set of precompiled libraries. Just download archive   #
 # http://ufo2000.sourceforge.net/mingw-libs-20100514.zip and extract it into #
-# ufo2000 sources directory.                                                 #
+# ufo2000 sources directory. If you use your own libraries, they have to be  #
+# static, because the exe files are linked statically.                       #
 #                                                                            #
 # The crash handler of the Windows version needs libbfd and libiberty. If    #
 # you don't have them, use no_exchndl=1 to build without detailed crash      #
