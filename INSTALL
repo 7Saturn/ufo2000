@@ -122,15 +122,27 @@ with various terrain types and use more different units.
 -- 3. Getting the latest unstable sources snapshot (for developers only)
 ------------------------------------------------------------------------------
 
-You can get the latest source snapshot from the source repository 
-  https://svn.sourceforge.net/svnroot/ufo2000/trunk/
+The sources are kept in Git repositories on GitHub. Active development takes
+place in this one:
 
-You will need Subversion 1.0+ client. Look at
-  http://subversion.tigris.org/
+  https://github.com/7Saturn/ufo2000
 
-You can also check out any release from the tags directory at
-  https://svn.sourceforge.net/svnroot/ufo2000/tags/
+It is a fork of the official repository, which is a mirror of the old
+Subversion repository and has not been changed since March 2012:
+
+  https://github.com/ufo2000/ufo2000
+
+You will need a Git client. Look at
+  https://git-scm.com/
+
+Getting the latest sources:
+
+  # git clone https://github.com/7Saturn/ufo2000.git
+
+Updating them later (run this in the directory with the sources):
+
+  # git pull
 
 Also if you would like to know more about taking part in the development
 of the game, you are suggested to read HACKING file which is located in the
-UFO2000 directory (or here: https://svn.sourceforge.net/svnroot/ufo2000/trunk/HACKING).
+UFO2000 directory.
