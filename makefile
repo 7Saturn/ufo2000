@@ -1,7 +1,7 @@
 ##############################################################################
 # makefile for ufo2000                                                       #
 #                                                                            #
-# Compiling ufo2000: make {debug=1} {no_ttf=1} {dumbogg=1}                   #
+# Compiling ufo2000: make {debug=1} {no_ttf=1} {dumbogg=1} {no_exchndl=1}    #
 #                                                                            #
 # Define debug=1 when you want to build debug version of ufo2000             #
 #                                                                            #
@@ -24,12 +24,18 @@
 # stuff is disabled by default, but you can enable it at your own risk.      #
 #                                                                            #
 # FreeType2 library is optional too, its support can be disabled with        #
-# no_ttf=1 make command line option.                                         #
+# no_ttf=1 make command line option. On *nix systems, pkg-config is needed   #
+# to find it.                                                                #
 #                                                                            #
 # When compiling the game with Mingw (either native or a crosscompiler), it  #
 # is possible to use a set of precompiled libraries. Just download archive   #
 # http://ufo2000.sourceforge.net/mingw-libs-20100514.zip and extract it into #
-# ufo2000 sources directory.                                                 #
+# ufo2000 sources directory. If you use your own libraries, they have to be  #
+# static, because the exe files are linked statically.                       #
+#                                                                            #
+# The crash handler of the Windows version needs libbfd and libiberty. If    #
+# you don't have them, use no_exchndl=1 to build without detailed crash      #
+# reports.                                                                   #
 #                                                                            #
 # Also it is highly recommended but not necessery to have subversion         #
 # command line client installed (It is required if you want to make          #
@@ -37,7 +43,8 @@
 # targets have to be built from SVN working copy).                           #
 ##############################################################################
 
-UFO_SVNVERSION := ${shell svnversion .}
+# Prints words like "Unversioned directory" outside of a subversion working copy
+UFO_SVNVERSION := ${shell svnversion . 2>/dev/null | grep '^[0-9]'}
 UFO_VERSION := ${shell awk 'BEGIN {FS=sprintf("%c",34)} /UFO_VERSION_STRING/ { print $$2; }' src/version.h}
 
 ifneq ($(UFO_VERSION),)
@@ -157,8 +164,8 @@ ifndef no_ttf
 ifdef win32
 	LIBS += -lfreetype
 else
-	CFLAGS += ${shell freetype-config --cflags}
-	LIBS += ${shell freetype-config --libs}
+	CFLAGS += ${shell pkg-config --cflags freetype2 2>/dev/null || freetype-config --cflags}
+	LIBS += ${shell pkg-config --libs freetype2 2>/dev/null || freetype-config --libs}
 endif
 	CFLAGS += -DHAVE_FREETYPE -DGLYPH_TARGET=GLYPH_TARGET_ALLEGRO -DGK_NO_LEGACY
 	SRCS += glyph.c
@@ -182,11 +189,17 @@ ifdef win32
 	SERVER_NAME := ${addsuffix .exe,$(SERVER_NAME)}
 	LUA_NAME := ${addsuffix .exe,$(LUA_NAME)}
 	CFLAGS += -DWIN32 -DHAVE_HAWKNL -DALLEGRO_STATICLINK \
-	          -I mingw-libs/include -L mingw-libs/lib
+	          -I mingw-libs/include -I mingw-libs/include/freetype2 \
+	          -L mingw-libs/lib
 	LIBS += -lNL_s -lalleg_s -lws2_32 -lkernel32 -luser32 -lgdi32 -lcomdlg32 \
-	        -lole32 -ldinput -lddraw -ldxguid -lwinmm -ldsound -lbfd -liberty
+	        -lole32 -ldinput -lddraw -ldxguid -lwinmm -ldsound
 	SERVER_LIBS += -lNL_s -lws2_32
+ifdef no_exchndl
+	CFLAGS += -DNO_EXCHNDL
+else
+	LIBS += -lbfd -liberty
 	SRCS += exchndl.c
+endif
 else
 	CFLAGS += -DLINUX
 	INCLUDES = ${shell allegro-config --cflags}
@@ -220,6 +233,9 @@ ifdef win32
 ifndef debug
 	SUBSYSTEM := -Wl,--subsystem=windows -e _WinMainCRTStartup
 endif
+	# No need to distribute runtime libraries of the compiler
+	LIBS += -static
+	SERVER_LIBS += -static
 endif
 
 ##############################################################################
