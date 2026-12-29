@@ -429,6 +429,7 @@ void set_status_message(
 /**
  * @defgroup gui User interface
  */
+#define UFO2K_FILE_SELECT_CANCELED -1
 
 /**
  * @defgroup battlescape Battlescape 
