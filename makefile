@@ -17,6 +17,8 @@
 # linux/unix ufo2000 client program (the game itself). There are plans       #
 # to get rid of HawkNL completely.                                           #
 #                                                                            #
+# ufo2000 server also needs SQLite library (version 3).                      #
+#                                                                            #
 # DUMB (0.9.2) and Ogg Vorbis are optional (they allow to play music in XM,  #
 # S3M, MOD, IT and OGG formats). Use dumbogg=1 in make command line to build #
 # ufo2000 with these libraries. Note: DUMB 0.9.2 has a security              #

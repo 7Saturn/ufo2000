@@ -42,7 +42,8 @@ for use in the game though.
      http://ufo2000.xcomufo.com/files/mingw-libs.zip
 
    If you compile the libraries yourself, build static versions of them,
-   because the exe files are linked statically.
+   because the exe files are linked statically. You need the same libraries
+   as for Linux/Unix (see below), and HawkNL is needed for the game, too.
 
    After you have all the libraries installed, unpack archive with
    the sources of the game, enter the directory that will be created 
@@ -67,27 +68,39 @@ for use in the game though.
 --- Linux/Unix ---
 
 1) Check if you have all the needed libraries installed and install them
-   if necessery. The game requires a lot of libraries, but most of them are 
-   usually already preinstalled: expat, zlib, libpng, ogg vorbis, freetype2. 
-   You also need pkg-config, which is used to find freetype2.
-   
-   Less 'standard' libraries you may have troubles with are listed below:
-   
-   Allegro library version 4.2.x or 4.4.x (version 5 is not compatible with the game!)
-     can be found at http://www.talula.demon.co.uk/allegro/
-   HawkNL network library 1.68
-     can be found at http://www.hawksoft.com/hawknl/
-   DUMB music library 0.9.2 (version 0.9.3 is not compatible with the game!)
-     can be found at http://dumb.sourceforge.net/
+   if necessery. Most of them are usually already preinstalled or available
+   as packages: expat, zlib, libpng, freetype2.
+   You also need pkg-config, which is used to find freetype2. If you don't
+   want to use freetype2, run 'make no_ttf=1' instead of 'make' below.
 
-2) Download the latest sources of ufo2000, extract them into a separate 
-   directory and run make (or gmake) from it:
+   Less 'standard' libraries you may have troubles with are listed below:
+
+   Allegro library version 4.2.x or 4.4.x (version 5 is not compatible with
+   the game!)
+     can be found at https://liballeg.org/old.html
+
+   The following libraries are only needed for the game server:
+
+   HawkNL network library version 1.68 or 1.7
+     can be found at https://github.com/dfyx/HawkNL
+     (version 1.7 does not install its file include/hawklib.h, so copy it to
+     the directory where nl.h has been installed)
+   SQLite library version 3
+     can be found at https://www.sqlite.org/
+
+2) Download the latest sources of ufo2000 (see section 3), extract them into
+   a separate directory and run make (or gmake) from it:
 
    # make
 
-   For building without music support (and without the need to install DUMB library):
+   To compile the game server, run:
 
-   # make no_dumbogg=1
+   # make server
+
+   Background music in OGG, MOD, XM, S3M and IT format is optional and
+   disabled by default. It needs the DUMB and Ogg Vorbis libraries, see the
+   comments at the top of the makefile. At the moment, the option to enable
+   it (dumbogg=1) does not compile.
 
 3) If you have a full version of X-COM, you can copy all the files from 
    the directory where you have X-COM: UFO Defense installed into 
