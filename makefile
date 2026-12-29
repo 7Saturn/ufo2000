@@ -158,8 +158,8 @@ ifndef no_ttf
 ifdef win32
 	LIBS += -lfreetype
 else
-	CFLAGS += ${shell freetype-config --cflags}
-	LIBS += ${shell freetype-config --libs}
+	CFLAGS += ${shell pkg-config --cflags freetype2 2>/dev/null || freetype-config --cflags}
+	LIBS += ${shell pkg-config --libs freetype2 2>/dev/null || freetype-config --libs}
 endif
 	CFLAGS += -DHAVE_FREETYPE -DGLYPH_TARGET=GLYPH_TARGET_ALLEGRO -DGK_NO_LEGACY
 	SRCS += glyph.c
@@ -183,7 +183,8 @@ ifdef win32
 	SERVER_NAME := ${addsuffix .exe,$(SERVER_NAME)}
 	LUA_NAME := ${addsuffix .exe,$(LUA_NAME)}
 	CFLAGS += -DWIN32 -DHAVE_HAWKNL -DALLEGRO_STATICLINK \
-	          -I mingw-libs/include -L mingw-libs/lib
+	          -I mingw-libs/include -I mingw-libs/include/freetype2 \
+	          -L mingw-libs/lib
 	LIBS += -lNL_s -lalleg_s -lws2_32 -lkernel32 -luser32 -lgdi32 -lcomdlg32 \
 	        -lole32 -ldinput -lddraw -ldxguid -lwinmm -ldsound -lbfd -liberty
 	SERVER_LIBS += -lNL_s -lws2_32
