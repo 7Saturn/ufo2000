@@ -2151,7 +2151,7 @@ static LPTOP_LEVEL_EXCEPTION_FILTER prevExceptionFilter = NULL;
 
 static LONG WINAPI TopLevelExceptionFilter(PEXCEPTION_POINTERS pExceptionInfo)
 {
-#ifdef __MINGW32__
+#if defined(__MINGW32__) && !defined(NO_EXCHNDL)
     char *exception_report = GenerateExceptionReport(pExceptionInfo);
 #else
     char *exception_report = "?";

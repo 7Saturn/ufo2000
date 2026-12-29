@@ -31,6 +31,10 @@
 # http://ufo2000.sourceforge.net/mingw-libs-20100514.zip and extract it into #
 # ufo2000 sources directory.                                                 #
 #                                                                            #
+# The crash handler of the Windows version needs libbfd and libiberty. If    #
+# you don't have them, use no_exchndl=1 to build without detailed crash      #
+# reports.                                                                   #
+#                                                                            #
 # Also it is highly recommended but not necessery to have subversion         #
 # command line client installed (It is required if you want to make          #
 # 'win32-installer', 'source-zip' and 'source-bz2' targets. Also these       #
@@ -186,9 +190,14 @@ ifdef win32
 	          -I mingw-libs/include -I mingw-libs/include/freetype2 \
 	          -L mingw-libs/lib
 	LIBS += -lNL_s -lalleg_s -lws2_32 -lkernel32 -luser32 -lgdi32 -lcomdlg32 \
-	        -lole32 -ldinput -lddraw -ldxguid -lwinmm -ldsound -lbfd -liberty
+	        -lole32 -ldinput -lddraw -ldxguid -lwinmm -ldsound
 	SERVER_LIBS += -lNL_s -lws2_32
+ifdef no_exchndl
+	CFLAGS += -DNO_EXCHNDL
+else
+	LIBS += -lbfd -liberty
 	SRCS += exchndl.c
+endif
 else
 	CFLAGS += -DLINUX
 	INCLUDES = ${shell allegro-config --cflags}
@@ -222,6 +231,9 @@ ifdef win32
 ifndef debug
 	SUBSYSTEM := -Wl,--subsystem=windows -e _WinMainCRTStartup
 endif
+	# No need to distribute runtime libraries of the compiler
+	LIBS += -static
+	SERVER_LIBS += -static
 endif
 
 ##############################################################################

@@ -46,6 +46,9 @@ for use in the game though.
    and just type 'make' from the command line.
    To compile game server, run 'make server'
 
+   The crash handler needs libbfd and libiberty. If you don't have them,
+   use 'make no_exchndl=1' to build without detailed crash reports.
+
    The sources can be also compiled using Microsoft Visual C++ with little
    or no changes. If anyone wants to join ufo2000 development team and wants
    to use MSVC IDE, please contact the developers via our mailing list, we 
