@@ -17,14 +17,15 @@
 typedef int int32_t;
 typedef unsigned int uint32_t;
 
+/* System headers must not be included inside of the namespace */
+#include <stdlib.h>
+
 namespace fdlibm {
 
 /* AIX needs _XOPEN_SOURCE */
 #ifdef _AIX
 #define _XOPEN_SOURCE
 #endif
-
-#include <stdlib.h>
 
 /* GCJ LOCAL: Include files.  */
 #include "ieeefp.h"
