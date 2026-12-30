@@ -122,7 +122,6 @@ public:
     friend class ServerClient;
     std::map<NLsocket, ServerClient *>    m_clients_by_socket;
     std::map<std::string, ServerClient *> m_clients_by_name;
-    NLint                                 m_group;
     NLsocket                              m_socket;
 
     NLtime                                m_connection_time;
