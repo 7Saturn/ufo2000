@@ -230,6 +230,14 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
         decode_stringmap(packet_properties, raw_packet);
     }
 
+    // a connection belongs to one user only, so it is an error to log in again
+    if (m_name != "" && id == SRV_LOGIN) {
+        server_log("login failed: '%s' is already logged in on this connection\n", m_name.c_str());
+        send_packet_back(SRV_FAIL, "You are already logged in");
+        m_error = true;
+        return false;
+    }
+
     if (game) {
         game->PacketToServer(this, id, packet);
     } else {
