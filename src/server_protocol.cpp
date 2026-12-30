@@ -334,6 +334,15 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
                 break;
             }
 
+            // check limit for users with the same address
+            if (CONNECTIONS_PER_IP_LIMIT > 0 &&
+                    m_server->CountConnections(m_ip, true) >= CONNECTIONS_PER_IP_LIMIT) {
+                server_log("login failed: too many players from the same address\n");
+                send_packet_back(SRV_FAIL, "Too many players from your address");
+                m_error = true;
+                break;
+            }
+
             try {
                 db_conn.executenonquery("update ufo2000_sequences set seq_val=seq_val+1 where name='ufo2000_user_sessions';");
                 session_id = db_conn.executeint32("select seq_val from ufo2000_sequences where name='ufo2000_user_sessions';");

@@ -57,10 +57,14 @@ static unsigned long init_server_variable(const std::string name, unsigned long 
 
 SERVER_CONFIG_VARIABLE(tcp_port,                2000);
 // Maximum number of authenticated users allowed on server
-SERVER_CONFIG_VARIABLE(players_count_limit,     32);
+SERVER_CONFIG_VARIABLE(players_count_limit,     200);
 // Maximum number of connections (including non authenticated and
 // http requests)
-SERVER_CONFIG_VARIABLE(connections_count_limit, 64);
+SERVER_CONFIG_VARIABLE(connections_count_limit, 256);
+// Maximum number of authenticated users with the same IP address
+// (0 = no limit). It also limits the number of all connections from
+// this address, see ServerDispatch::CheckAddressLimits()
+SERVER_CONFIG_VARIABLE(connections_per_ip_limit, 4);
 // Number of miliseconds for users to login (after this time the socket
 // will be closed)
 SERVER_CONFIG_VARIABLE(login_time_limit,        10000);

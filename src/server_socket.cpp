@@ -120,14 +120,18 @@ int tcp_accept(int listen_socket, std::string &address)
     static int last_error = 0;
 
     struct sockaddr_in remote;
-    socklen_t length = sizeof(remote);
+    int new_socket, error;
 
-    int new_socket = (int)accept(listen_socket, (struct sockaddr *)&remote, &length);
+    do {
+        socklen_t length = sizeof(remote);
+        new_socket = (int)accept(listen_socket, (struct sockaddr *)&remote, &length);
+        error = LAST_SOCKET_ERROR;
+    //  Skip connections if the other side is already gone again
+    } while (new_socket == -1 &&
+        (error == ERROR_CODE(ECONNABORTED) || error == ERROR_CODE(ECONNRESET)));
+
     if (new_socket == -1) {
-        int error = LAST_SOCKET_ERROR;
         if (try_again_later(error)) return -1;
-    //  The other side is already gone again
-        if (error == ERROR_CODE(ECONNABORTED) || error == ERROR_CODE(ECONNRESET)) return -1;
 
     //  For example, too many open files. Do not repeat this message all the time
         if (error != last_error)
