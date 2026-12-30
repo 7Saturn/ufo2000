@@ -30,6 +30,7 @@ long int Server_Game_UFO::CreateGame(std::string playername1,std::string playern
 {
 //    sqlite3::connection db_conn(DB_FILENAME);
     try {
+        db_conn.executenonquery("savepoint create_game;");
         db_conn.executenonquery("update ufo2000_sequences set seq_val=seq_val+1 where name='ufo2000_games';");
         long int game_id = db_conn.executeint32("select seq_val from ufo2000_sequences where name='ufo2000_games';");
         db_conn.executenonquery("\
@@ -47,19 +48,44 @@ long int Server_Game_UFO::CreateGame(std::string playername1,std::string playern
             (game, player, last_sended_packet, position)\
             values\
             (%d, '%q', 0, 2);", game_id, playername2.c_str());
+        db_conn.executenonquery("release create_game;");
         return game_id;
     }
     catch(std::exception &ex) {
         LOG_EXCEPTION(ex.what());
-        return 0;
     }
+
+    // Do not leave an incomplete match in the database
+    try {
+        db_conn.executenonquery("rollback to create_game;");
+        db_conn.executenonquery("release create_game;");
+    }
+    catch(std::exception &ex) {
+        LOG_EXCEPTION(ex.what());
+    }
+    return 0;
 }
 
 
-void Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
+bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
 {
     if(player->game)
         DeactivatePlayer(player);
+
+    int position = 0;
+    try {
+        position = db_conn.executeint32(
+        "select position from ufo2000_game_players where game=%d and player='%q';",
+        game_id,player->m_name.c_str());
+    }
+    catch(std::exception &ex) {
+        LOG_EXCEPTION(ex.what());
+    }
+    if (position != 1 && position != 2) {
+        server_log("User '%s' does not take part in match %d.\n", player->m_name.c_str(), game_id);
+        return false;
+    }
+
     if (active_games.find(game_id) == active_games.end()) {
         active_games[game_id]=new Server_Game_UFO(game_id);
         try {
@@ -79,16 +105,10 @@ void Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
             LOG_EXCEPTION(ex.what());
         }
     }
-    try {
-        player->position = db_conn.executeint32(
-        "select position from ufo2000_game_players where game=%d and player='%q';",
-        game_id,player->m_name.c_str());
-    }
-    catch(std::exception &ex) {
-        LOG_EXCEPTION(ex.what());
-    }
+    player->position = position;
     player->game=active_games[game_id];
     player->game->players[player->position - 1] = player;
+    return true;
 }
 
 void Server_Game_UFO::DeactivatePlayer(ServerClientUfo* player)
