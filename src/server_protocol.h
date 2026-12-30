@@ -72,7 +72,7 @@ class ServerClientUfo: public ServerClient
 public:
     static int             m_games_started;
     static std::string     m_last_user_name;
-    static NLtime          m_last_user_disconnect_time;
+    static double          m_last_user_disconnect_time;
     
     ServerClientUfo(ServerDispatch *d, NLsocket s)
         : ServerClient(d, s), m_busy(false), game(NULL) { }

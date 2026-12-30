@@ -65,9 +65,10 @@ public:
 
 #ifdef ENABLE_UFO2K_SERVER
 
-inline double get_time_diff(const NLtime &x, const NLtime &y)
+//! Difference between two results of get_time() in milliseconds
+inline double get_time_diff(double x, double y)
 {
-    return (double)(y.seconds - x.seconds) * 1000.0 + (double)(y.mseconds - x.mseconds);
+    return y - x;
 }
 
 class ServerDispatch;
@@ -89,13 +90,19 @@ protected:
     bool            m_error;
     ServerDispatch *m_server;
 
+    unsigned long   m_traffic_in;
+    unsigned long   m_traffic_out;
     unsigned long   m_max_ave_traffic;
-    NLtime          m_connection_time;
+    unsigned long   m_ave_traffic_bytes;
+    double          m_ave_traffic_time;
+    double          m_connection_time;
 
     std::string     m_ip;
     bool            m_http;
 
     void Run();
+    void count_received_bytes(int bytes);
+    bool send_waiting_data();
 
 public:
     ServerClient(ServerDispatch *server, NLsocket socket);
@@ -124,7 +131,7 @@ public:
     std::map<std::string, ServerClient *> m_clients_by_name;
     NLsocket                              m_socket;
 
-    NLtime                                m_connection_time;
+    double                                m_connection_time;
     unsigned long                         m_traffic_in;
     unsigned long                         m_traffic_out;
     unsigned long                         m_http_traffic_in;

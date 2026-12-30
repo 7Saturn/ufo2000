@@ -42,6 +42,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "server.h"
 #include "server_protocol.h"
 #include "server_config.h"
+#include "server_socket.h"
 
 /**
  * $$$ Hack - to workaround HawkNL bug - sizeof(NLulong) == 8 on 64-bit systems
@@ -67,8 +68,12 @@ ServerClient::ServerClient(ServerDispatch *server, NLsocket socket)
     :m_socket(socket), m_server(server)
 {
     m_error = false;
-    nlTime(&m_connection_time);
+    m_connection_time = get_time();
+    m_traffic_in = 0;
+    m_traffic_out = 0;
     m_max_ave_traffic = 0;
+    m_ave_traffic_bytes = 0;
+    m_ave_traffic_time = m_connection_time;
     m_http = false;
     m_server->m_clients_by_socket[m_socket] = this;
 }
@@ -76,18 +81,51 @@ ServerClient::ServerClient(ServerDispatch *server, NLsocket socket)
 ServerClient::~ServerClient()
 {
     if (m_http) {
-        m_server->m_http_traffic_in  += nlGetSocketStat(m_socket, NL_BYTES_RECEIVED);
-        m_server->m_http_traffic_out += nlGetSocketStat(m_socket, NL_BYTES_SENT);
+        m_server->m_http_traffic_in  += m_traffic_in;
+        m_server->m_http_traffic_out += m_traffic_out;
     } else {
-        m_server->m_traffic_in  += nlGetSocketStat(m_socket, NL_BYTES_RECEIVED);
-        m_server->m_traffic_out += nlGetSocketStat(m_socket, NL_BYTES_SENT);
+        m_server->m_traffic_in  += m_traffic_in;
+        m_server->m_traffic_out += m_traffic_out;
     }
     m_server->m_clients_by_socket.erase(m_socket);
     if (m_name != "") m_server->m_clients_by_name.erase(m_name);
-    nlClose(m_socket);
+    tcp_close(m_socket);
 
     server_log("connection closed (name='%s', max_ave_traffic=%d, ip=%s)\n", 
         m_name.c_str(), m_max_ave_traffic, m_ip.c_str());
+}
+
+/**
+ * Update the traffic statistics. The average traffic is the number of bytes per
+ * second, measured over periods of 8 seconds.
+ */
+void ServerClient::count_received_bytes(int bytes)
+{
+    double now = get_time();
+    if (get_time_diff(m_ave_traffic_time, now) >= 8000) {
+        m_ave_traffic_bytes = 0;
+        m_ave_traffic_time = now;
+    }
+
+    m_traffic_in += bytes;
+    m_ave_traffic_bytes += bytes;
+    if (m_ave_traffic_bytes / 8 > m_max_ave_traffic)
+        m_max_ave_traffic = m_ave_traffic_bytes / 8;
+}
+
+/**
+ * Send as much of the waiting data as possible, the rest has to wait for the next round
+ *
+ * @return  false if the connection is lost
+ */
+bool ServerClient::send_waiting_data()
+{
+    int size_written = tcp_write(m_socket, m_stream_out.data(), m_stream_out.size());
+    if (size_written == -1) return false;
+
+    m_traffic_out += size_written;
+    m_stream_out.erase(m_stream_out.begin(), m_stream_out.begin() + size_written);
+    return true;
 }
 
 #endif
@@ -122,25 +160,6 @@ static bool packet_to_stream(std::string &stream, NLuint id, const std::string &
     stream += packet;
 
     return true;
-}
-
-static bool stream_to_socket(NLsocket socket, std::string &stream)
-{
-#ifdef HAVE_HAWKNL
-    NLint size_written = nlWrite(socket, stream.data(), stream.size());
-
-    if (size_written == NL_INVALID && nlGetError() != NL_CON_PENDING)
-        return false;
-    if (size_written != NL_INVALID)
-        stream.erase(stream.begin(), stream.begin() + size_written);
-#else
-    ssize_t size_written = send(socket, stream.data(), stream.size(), 0);
-    if (size_written == -1 && errno != EAGAIN && errno != EINTR)
-        return false;
-    if (size_written != -1)
-        stream.erase(stream.begin(), stream.begin() + size_written);
-#endif
-    return true;    
 }
 
 #ifdef ENABLE_UFO2K_SERVER
@@ -203,8 +222,7 @@ bool ServerDispatch::HandleSocket(NLsocket socket)
 void ServerDispatch::HandleNewConnections()
 {
 //  Check timeouts for authentication
-    NLtime now;
-    nlTime(&now);
+    double now = get_time();
 
     std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
     while (it != m_clients_by_socket.end()) {
@@ -220,38 +238,28 @@ void ServerDispatch::HandleNewConnections()
     if (m_clients_by_socket.size() >= CONNECTIONS_COUNT_LIMIT) return;
 
 //  check for a new client
-    NLsocket newsock = nlAcceptConnection(m_socket);
-    if (newsock == NL_INVALID) {
-        if (nlGetError() != NL_NO_PENDING)
-            server_log("Warning (nlGetError() != NL_NO_PENDING in ServerDispatch::HandleNewConnections)");
+    std::string address;
+    NLsocket newsock = tcp_accept(m_socket, address);
+    if (newsock == -1) return;
+
+    if (!validate_ip(address)) {
+        server_log("rejected connection from %s, address found in blacklist\n", address.c_str());
+        tcp_close(newsock);
         return;
     }
-
-    NLaddress addr;
-    nlGetRemoteAddr(newsock, &addr);
-
-    NLbyte string[NL_MAX_STRING_LENGTH];
-    
-    if (!validate_ip(nlAddrToString(&addr, string))) {
-        server_log("rejected connection from %s, address found in blacklist\n",
-            nlAddrToString(&addr, string));
-        nlClose(newsock);
-        return;
-    } else {
-        server_log("accepted connection from %s\n", nlAddrToString(&addr, string));
-    }
+    server_log("accepted connection from %s\n", address.c_str());
 
     ServerClient *client = CreateServerClient(newsock);
     if (client == NULL) {
         server_log("Error (client == NULL in ServerDispatch::HandleNewConnections)");
         exit(1);
     }
-    client->m_ip = nlAddrToString(&addr, string);
+    client->m_ip = address;
 }
 
 void ServerDispatch::Run(NLsocket sock)
 {
-    nlTime(&m_connection_time);
+    m_connection_time  = get_time();
     m_traffic_in       = 0;
     m_traffic_out      = 0;
     m_http_traffic_in  = 0;
@@ -267,37 +275,22 @@ void ServerDispatch::Run(NLsocket sock)
 
         HandleNewConnections();
         
-    //  Loop through the clients and read the packets. This does not use the socket
-    //  groups of HawkNL: as soon as a socket is removed from a full group (16, 32,
-    //  64... sockets), HawkNL does not accept any further sockets in this group.
+    //  Loop through the clients and read the packets
         std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
         while (it != m_clients_by_socket.end()) {
             ServerClient *client = it->second; it++;
-            bool disconnected = false;
             int readlen = 0;
-            NLbyte buffer[128];
+            char buffer[4096];
 
         //  Never buffer more than the largest allowed packet, the rest has to wait
             while (client->m_stream.size() < PACKET_HEADER_SIZE + PACKET_SIZE_LIMIT &&
-                    (readlen = nlRead(client->m_socket, buffer, sizeof(buffer))) > 0) {
+                    (readlen = tcp_read(client->m_socket, buffer, sizeof(buffer))) > 0) {
                 client->m_stream.append(buffer, readlen);
-            //  Check for traffic limit
-                unsigned long ave_traffic = nlGetSocketStat(client->m_socket, NL_AVE_BYTES_RECEIVED);
-                if (ave_traffic > client->m_max_ave_traffic)
-                    client->m_max_ave_traffic = ave_traffic;
-            }
-
-            if (readlen == NL_INVALID) {
-                NLenum err = nlGetError();
-                if (err == NL_SOCK_DISCONNECT || err == NL_MESSAGE_END) {
-                    disconnected = true;
-                } else {
-                    server_log("socket read error %d: user '%s' from %s\n",
-                        err, client->m_name.c_str(), client->m_ip.c_str());
-                }
+                client->count_received_bytes(readlen);
             }
 
         //  Everything that arrived before a disconnect is still processed
+            bool disconnected = (readlen == -1);
             bool finished = HandleSocket(client->m_socket);
             if (client->m_error || (disconnected && finished && !client->m_http))
                 delete client;
@@ -309,19 +302,12 @@ void ServerDispatch::Run(NLsocket sock)
             ServerClient *client = it->second; it++;
             if (client->m_stream_out.empty()) continue;
 
-            NLint size_written = nlWrite(client->m_socket,
-                client->m_stream_out.data(), client->m_stream_out.size());
+            bool connected = client->send_waiting_data();
+            if (!connected)
+                server_log("socket write error: user '%s' from %s\n",
+                    client->m_name.c_str(), client->m_ip.c_str());
 
-            if (size_written != NL_INVALID) {
-                client->m_stream_out.erase(client->m_stream_out.begin(), 
-                    client->m_stream_out.begin() + size_written);
-            } else {
-                NLenum err = nlGetError();
-                server_log("socket write error %d: user '%s' from %s\n",
-                    err, client->m_name.c_str(), client->m_ip.c_str());
-            }
-
-            if (client->m_http && (size_written == NL_INVALID || client->m_stream_out.empty()))
+            if (client->m_http && (!connected || client->m_stream_out.empty()))
                 delete client;
         }
 
@@ -332,7 +318,7 @@ void ServerDispatch::Run(NLsocket sock)
 bool ServerClient::send_packet_back(NLuint id, const std::string &packet)
 {
     packet_to_stream(m_stream_out, id, packet);
-    return stream_to_socket(m_socket, m_stream_out);
+    return send_waiting_data();
 }
 
 /**
@@ -349,9 +335,28 @@ bool ServerClient::send_packet_all(NLuint id, const std::string &packet)
     return true;
 }
 
-#endif
+#else
 
 /****************************************************************************/
+
+static bool stream_to_socket(NLsocket socket, std::string &stream)
+{
+#ifdef HAVE_HAWKNL
+    NLint size_written = nlWrite(socket, stream.data(), stream.size());
+
+    if (size_written == NL_INVALID && nlGetError() != NL_CON_PENDING)
+        return false;
+    if (size_written != NL_INVALID)
+        stream.erase(stream.begin(), stream.begin() + size_written);
+#else
+    ssize_t size_written = send(socket, stream.data(), stream.size(), 0);
+    if (size_written == -1 && errno != EAGAIN && errno != EINTR)
+        return false;
+    if (size_written != -1)
+        stream.erase(stream.begin(), stream.begin() + size_written);
+#endif
+    return true;    
+}
 
 bool string_to_base64(const char *src, std::string &dst)
 {
@@ -607,6 +612,8 @@ int ClientServer::wait_packet(NLuint &id, std::string &buffer)
     }
     return -1;
 }
+
+#endif
 
 inline static unsigned char decode_unsigned_char(const unsigned char *& p, const unsigned char *limit)
 {

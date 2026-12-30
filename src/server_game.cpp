@@ -21,6 +21,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include <time.h>
 #include <math.h>
+#include <string.h>
 #include "server_game.h"
 #include "server_config.h"
 

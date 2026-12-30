@@ -25,9 +25,9 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <stdarg.h>
-#include <nl.h>
 #include <string>
 #include <vector>
 #include <map>
@@ -75,10 +75,10 @@ SERVER_CONFIG_VARIABLE(daemonize,           1);
 
 struct ip_info
 {
-    NLuint ip;
-    NLuint mask;
+    unsigned int ip;
+    unsigned int mask;
     ip_info(): ip(0), mask(0xFFFFFFFF) { }
-    ip_info(NLuint _ip, NLuint _mask): ip(_ip), mask(_mask) { }
+    ip_info(unsigned int _ip, unsigned int _mask): ip(_ip), mask(_mask) { }
 };
 
 static std::vector<ip_info>  accept_ip;
@@ -90,7 +90,7 @@ static std::string server_log_pathname;
 /**
  * Decode string into IP-address and mask
  */
-static bool decode_ip(const char *buffer, NLuint &ip, NLuint &mask)
+static bool decode_ip(const char *buffer, unsigned int &ip, unsigned int &mask)
 {
     unsigned int p1, p2, p3, p4, x;
     if (sscanf(buffer, "%u.%u.%u.%u /%u", &p1, &p2, &p3, &p4, &x) == 5) {
@@ -108,7 +108,7 @@ static bool decode_ip(const char *buffer, NLuint &ip, NLuint &mask)
     return false;
 }
 
-static bool check_ip_match(NLuint ip, const ip_info &info)
+static bool check_ip_match(unsigned int ip, const ip_info &info)
 {
     return (ip & info.mask) == (info.ip & info.mask);
 }
@@ -183,7 +183,7 @@ void load_config(const std::string &pathname)
         if (!get_variable(buffer, var, val, '#', comment)) continue;
 
         if (var == "reject_ip") {
-            NLuint ip, mask;
+            unsigned int ip, mask;
             if (!decode_ip(val.c_str(), ip, mask)) {
                 server_log("invalid ip address format in config: %s\n", val.c_str());
             } else {
@@ -191,7 +191,7 @@ void load_config(const std::string &pathname)
                 reject_ip.push_back(ip_info(ip, mask));
             }
         } else if (var == "accept_ip") {
-            NLuint ip, mask;
+            unsigned int ip, mask;
             if (!decode_ip(val.c_str(), ip, mask)) {
                 server_log("invalid ip address format in config: %s\n", val.c_str());
             } else {
@@ -214,7 +214,7 @@ void load_config(const std::string &pathname)
 
 bool validate_ip(const std::string &ip_string)
 {
-    NLuint ip = 0;
+    unsigned int ip = 0;
     unsigned int p1, p2, p3, p4;
     if (sscanf(ip_string.c_str(), "%u.%u.%u.%u", &p1, &p2, &p3, &p4) != 4)
         return false;
