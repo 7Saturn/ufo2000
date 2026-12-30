@@ -90,6 +90,8 @@ ServerClient::ServerClient(ServerDispatch *server, NLsocket socket)
     m_max_ave_traffic = 0;
     m_ave_traffic_bytes = 0;
     m_ave_traffic_time = m_connection_time;
+    m_last_receive_time = m_connection_time;
+    m_check_time = 0;
     m_http = false;
     m_server->m_clients_by_socket[m_socket] = this;
 }
@@ -104,7 +106,6 @@ ServerClient::~ServerClient()
         m_server->m_traffic_out += m_traffic_out;
     }
     m_server->m_clients_by_socket.erase(m_socket);
-    if (m_name != "") m_server->m_clients_by_name.erase(m_name);
     tcp_close(m_socket);
 
     server_log("connection closed (name='%s', max_ave_traffic=%d, ip=%s)\n", 
@@ -119,6 +120,7 @@ void ServerClient::count_received_bytes(int bytes)
 {
     if (next_period(m_ave_traffic_time, 8000)) m_ave_traffic_bytes = 0;
 
+    m_last_receive_time = get_time();
     m_traffic_in += bytes;
     m_ave_traffic_bytes += bytes;
     if (m_ave_traffic_bytes / 8 > m_max_ave_traffic)
@@ -138,6 +140,37 @@ bool ServerClient::send_waiting_data()
     m_traffic_out += size_written;
     m_stream_out.erase(m_stream_out.begin(), m_stream_out.begin() + size_written);
     return true;
+}
+
+//! Time in milliseconds for the answer to check_connection(). The client that wants to log
+//! in meanwhile does not wait longer than 5 seconds
+#define CONNECTION_CHECK_TIME 3000
+
+/**
+ * Find out if a client is still there, because it takes a while until a lost connection
+ * is noticed. The first call sends a request, which is answered by all clients.
+ *
+ * @return  1 - the client is there\n
+ *          0 - there was no answer\n
+ *         -1 - not known yet, try it again in the next round
+ */
+int ServerClient::check_connection()
+{
+    double now = get_time();
+    double elapsed = get_time_diff(m_check_time, now);
+//  Start again if nobody was interested in the result of the last check anymore
+    if (m_check_time == 0 || elapsed < 0 || elapsed > 2 * CONNECTION_CHECK_TIME) {
+        m_check_time = now;
+        send_packet_back(SRV_KEEP_ALIVE, "");
+        return -1;
+    }
+
+    double confirmation = tcp_last_confirmation(m_socket);
+    if (m_last_receive_time > m_check_time || (confirmation >= 0 && confirmation < elapsed)) {
+        m_check_time = 0;
+        return 1;
+    }
+    return elapsed < CONNECTION_CHECK_TIME ? -1 : 0;
 }
 
 #endif
@@ -223,9 +256,17 @@ bool ServerDispatch::HandleSocket(NLsocket socket)
             return true;
         }
 
-        client->recv_packet(id, packet);
+        bool processed = client->recv_packet(id, packet);
     //  The connection will be closed, so ignore everything after an error
         if (client->m_error) return true;
+
+        if (!processed) {
+        //  Put the packet back to try it again in the next round
+            std::string waiting_packet;
+            packet_to_stream(waiting_packet, id, packet);
+            stream.insert(0, waiting_packet);
+            return true;
+        }
     }
 
     return false;
@@ -255,6 +296,8 @@ unsigned long ServerDispatch::CountConnections(const std::string &address, bool 
     while (it != m_clients_by_socket.end()) {
         ServerClient *client = it->second; it++;
         if (only_users && client->m_name.empty()) continue;
+    //  This connection is about to be closed
+        if (client->m_error) continue;
         if (client->m_ip.compare(0, length, address, 0, length) == 0) count++;
     }
     return count;
@@ -267,9 +310,10 @@ bool ServerDispatch::CheckAddressLimits(const std::string &address)
 {
     if (CONNECTIONS_PER_IP_LIMIT == 0) return true;
 
-//  One connection more than allowed is accepted. A user can not log in with it, but
-//  gets a message about the reason, and the status page is still available
-    if (CountConnections(address, false) > CONNECTIONS_PER_IP_LIMIT) return false;
+//  More connections than users are possible. A user can not log in with them, but gets
+//  a message about the reason, and the status page is still available. In addition, all
+//  users can come back at the same time while their lost connections are still open
+    if (CountConnections(address, false) >= 2 * CONNECTIONS_PER_IP_LIMIT) return false;
 
 //  Nobody has to connect again and again in a short time, except to try out
 //  passwords or to keep the server busy
@@ -372,6 +416,12 @@ void ServerDispatch::HandleNewConnections()
  */
 void ServerDispatch::HandleClient(ServerClient *client)
 {
+//  The connection was lost, and the user has logged in again with a new one
+    if (client->m_error) {
+        delete client;
+        return;
+    }
+
     int readlen = 0;
     char buffer[4096];
 

@@ -182,12 +182,27 @@ void ServerDispatch::MakeHtmlReport(std::string &html_body)
     html_body += "</body></html>";
 }
 
+//! Time in seconds until the server gives up if a user in the lobby does not answer. Other
+//! users see this user in their list all the time, and can not know that nobody is there
+#define LOBBY_TIMEOUT 60
+//! The same during a match, which should survive a short network failure
+#define MATCH_TIMEOUT 120
+
 ServerClient *ServerDispatch::CreateServerClient(NLsocket socket)
 {
+    tcp_set_timeout(socket, LOBBY_TIMEOUT);
     return new ServerClientUfo(this, socket);
 }
 
 ServerClientUfo::~ServerClientUfo()
+{
+    logout();
+}
+
+/**
+ * Everything that has to be done when a user leaves the server
+ */
+void ServerClientUfo::logout()
 {
     if(game)
         Server_Game_UFO::DeactivatePlayer(this);
@@ -218,6 +233,8 @@ ServerClientUfo::~ServerClientUfo()
         // Save the name and disconnect time of user
         m_last_user_name = m_name;
         m_last_user_disconnect_time = get_time();
+
+        m_server->m_clients_by_name.erase(m_name);
     }
 }
 
@@ -238,6 +255,10 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
         m_error = true;
         return false;
     }
+
+    // this is only the answer to check_connection()
+    if (m_name != "" && id == SRV_KEEP_ALIVE)
+        return true;
 
     if (game) {
         game->PacketToServer(this, id, packet);
@@ -287,8 +308,9 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
             m_system = packet_properties["system"];
             m_version = packet_properties["version"];
 
-            server_log("user login (name='%s', pwd='%s', ip=%s)\n",
-                login.c_str(), password.c_str(), m_ip.c_str());
+            if (!m_login_delayed)
+                server_log("user login (name='%s', pwd='%s', ip=%s)\n",
+                    login.c_str(), password.c_str(), m_ip.c_str());
 
             if (login.size() > USERNAME_SIZE_LIMIT) {
                 server_log("login failed: user name is too long\n");
@@ -319,11 +341,29 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
                 }
             }
 
+            // The user may be back before the server has noticed that the old connection is lost
             if (m_server->m_clients_by_name.find(login) != m_server->m_clients_by_name.end()) {
-                server_log("login failed: already online\n");
-                send_packet_back(SRV_FAIL, "User with this name is already online");
-                m_error = true;
-                break;
+                ServerClientUfo *old_client = dynamic_cast<ServerClientUfo *>(m_server->m_clients_by_name[login]);
+                int result = old_client->check_connection();
+                if (result == -1) {
+                    m_login_delayed = true;
+                    return false;
+                }
+                if (result == 1) {
+                    server_log("login failed: already online\n");
+                    send_packet_back(SRV_FAIL, "User with this name is already online");
+                    m_error = true;
+                    break;
+                }
+
+                server_log("old connection does not answer (name='%s', ip=%s)\n",
+                    login.c_str(), old_client->m_ip.c_str());
+                old_client->send_packet_back(SRV_MESSAGE, "server: You have logged in again, so this connection is closed");
+                old_client->logout();
+                // The connection does not belong to the user anymore. It is closed in this or
+                // the next round, because ServerDispatch::Run() may need it right now
+                old_client->m_name = "";
+                old_client->m_error = true;
             }
 
             // check clients number limit
@@ -457,6 +497,8 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
                 opponent->send_packet_back(SRV_GAME_START_HOST, m_name);
                 m_busy = true;
                 opponent->m_busy = true;
+                tcp_set_timeout(m_socket, MATCH_TIMEOUT);
+                tcp_set_timeout(opponent->m_socket, MATCH_TIMEOUT);
                 m_challenged_opponents.clear();
                 opponent->m_challenged_opponents.clear();
             } else {
@@ -474,6 +516,7 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
         }
         case SRV_ENDGAME: {
             m_busy = false;
+            tcp_set_timeout(m_socket, LOBBY_TIMEOUT);
 
         //  Report other players status
             std::map<std::string, ServerClient *>::iterator it = m_server->m_clients_by_name.begin();
@@ -517,6 +560,7 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
             int game_id = db_conn.executeint32("select max(game) from ufo2000_game_players where player='%q';", m_name.c_str());
             debug_game_id = game_id;
             if(game_id > 0 && Server_Game_UFO::ActivatePlayer(game_id, this)) {
+                tcp_set_timeout(m_socket, MATCH_TIMEOUT);
                 int players_position = db_conn.executeint32("select position from ufo2000_game_players where player='%q' and game=%d;", m_name.c_str(), game_id);
                 int last_sended_packet = db_conn.executeint32("select last_sended_packet from ufo2000_game_players where player='%q' and game=%d;", m_name.c_str(), game_id);
                 char pos_str_buffer[100];

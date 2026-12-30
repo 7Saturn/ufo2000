@@ -40,6 +40,7 @@ typedef int socklen_t;
 #include <sys/time.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 
 #define LAST_SOCKET_ERROR errno
 #define ERROR_CODE(x) x
@@ -179,6 +180,64 @@ int tcp_write(int socket, const char *data, size_t size)
     int sent = send(socket, data, size, MSG_NOSIGNAL);
     if (sent >= 0) return sent;
     return try_again_later(LAST_SOCKET_ERROR) ? 0 : -1;
+}
+
+//! Number of checks without an answer until the connection is lost, it is always 10 on Windows
+#define KEEP_ALIVE_COUNT 10
+
+void tcp_set_timeout(int socket, int seconds)
+{
+//  Time without any data until the first check, and time until it is repeated
+    int idle_time = seconds / 3 < 60 ? seconds / 3 : 60;
+    int interval = (seconds - idle_time) / KEEP_ALIVE_COUNT;
+
+//  There are no such checks while sent data is not confirmed. In this case, the operating
+//  system has its own limit (usually less than a minute on Windows, about 16 minutes on
+//  Linux), so it has to be changed, too
+#ifdef WIN32
+#ifndef SIO_KEEPALIVE_VALS
+#define SIO_KEEPALIVE_VALS _WSAIOW(IOC_VENDOR, 4)
+#endif
+//  The same as struct tcp_keepalive, but not every compiler has a header for it
+    unsigned long settings[3];
+    settings[0] = 1;
+    settings[1] = idle_time * 1000;
+    settings[2] = interval * 1000;
+    unsigned long size = 0;
+    WSAIoctl(socket, SIO_KEEPALIVE_VALS, settings, sizeof(settings), NULL, 0, &size, NULL, NULL);
+#ifndef TCP_MAXRT
+#define TCP_MAXRT 5
+#endif
+    setsockopt(socket, IPPROTO_TCP, TCP_MAXRT, (const char *)&seconds, sizeof(seconds));
+#else
+    int enable = 1;
+    setsockopt(socket, SOL_SOCKET, SO_KEEPALIVE, &enable, sizeof(enable));
+#ifdef TCP_KEEPIDLE
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPIDLE, &idle_time, sizeof(idle_time));
+#endif
+#ifdef TCP_KEEPINTVL
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+#endif
+#ifdef TCP_KEEPCNT
+    int count = KEEP_ALIVE_COUNT;
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+#endif
+#ifdef TCP_USER_TIMEOUT
+    unsigned int milliseconds = seconds * 1000;
+    setsockopt(socket, IPPROTO_TCP, TCP_USER_TIMEOUT, &milliseconds, sizeof(milliseconds));
+#endif
+#endif
+}
+
+double tcp_last_confirmation(int socket)
+{
+#if defined(__linux__) && defined(TCP_INFO)
+    struct tcp_info info;
+    socklen_t length = sizeof(info);
+    if (getsockopt(socket, IPPROTO_TCP, TCP_INFO, &info, &length) == 0)
+        return info.tcpi_last_ack_recv;
+#endif
+    return -1;
 }
 
 void tcp_close(int socket)
