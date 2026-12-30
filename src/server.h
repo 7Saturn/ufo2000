@@ -21,6 +21,8 @@ typedef signed int NLint;
 #define PLAYERS_COUNT_LIMIT g_srv_players_count_limit
 // Maximum number of connections
 #define CONNECTIONS_COUNT_LIMIT g_srv_connections_count_limit
+//! Maximum number of authenticated users with the same IP address (0 = no limit)
+#define CONNECTIONS_PER_IP_LIMIT g_srv_connections_per_ip_limit
 // Number of miliseconds for users to login (after this time the socket 
 // will be closed)
 #define LOGIN_TIME_LIMIT g_srv_login_time_limit
@@ -137,7 +139,17 @@ public:
     unsigned long                         m_http_traffic_in;
     unsigned long                         m_http_traffic_out;
 
+    unsigned long                         m_rejected_connections;
+    double                                m_last_rejection_time;
+    std::map<std::string, unsigned long>  m_new_connections_by_ip;
+    double                                m_new_connections_time;
+
+    unsigned long CountConnections(const std::string &address, bool only_users);
+    bool CheckAddressLimits(const std::string &address);
+    bool CloseOldestConnection();
+    void RejectConnection(NLsocket socket, const std::string &address, const char *reason);
     void HandleNewConnections();
+    void HandleClient(ServerClient *client);
     bool HandleSocket(NLsocket socket);
 public:
     void Run(NLsocket sock);

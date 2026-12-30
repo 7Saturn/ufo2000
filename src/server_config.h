@@ -33,6 +33,7 @@ extern int g_server_reload_config_flag;
 extern unsigned long g_srv_tcp_port;
 extern unsigned long g_srv_players_count_limit;
 extern unsigned long g_srv_connections_count_limit;
+extern unsigned long g_srv_connections_per_ip_limit;
 extern unsigned long g_srv_login_time_limit;
 extern unsigned long g_srv_username_size_limit;
 extern unsigned long g_srv_packet_size_limit;

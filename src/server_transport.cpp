@@ -64,6 +64,22 @@ static NLuint nlSwapi(NLuint x)
 
 #ifdef ENABLE_UFO2K_SERVER
 
+/**
+ * Check if a period of time is over, and start the next one in this case
+ *
+ * @param start   start of the period, see get_time()
+ * @param length  length of the period in milliseconds
+ */
+static bool next_period(double &start, double length)
+{
+    double now = get_time();
+    double elapsed = get_time_diff(start, now);
+//  It is negative if somebody has set the clock back
+    if (elapsed >= 0 && elapsed < length) return false;
+    start = now;
+    return true;
+}
+
 ServerClient::ServerClient(ServerDispatch *server, NLsocket socket)
     :m_socket(socket), m_server(server)
 {
@@ -101,11 +117,7 @@ ServerClient::~ServerClient()
  */
 void ServerClient::count_received_bytes(int bytes)
 {
-    double now = get_time();
-    if (get_time_diff(m_ave_traffic_time, now) >= 8000) {
-        m_ave_traffic_bytes = 0;
-        m_ave_traffic_time = now;
-    }
+    if (next_period(m_ave_traffic_time, 8000)) m_ave_traffic_bytes = 0;
 
     m_traffic_in += bytes;
     m_ave_traffic_bytes += bytes;
@@ -219,6 +231,91 @@ bool ServerDispatch::HandleSocket(NLsocket socket)
     return false;
 }
 
+//! Time in milliseconds for new connections in one round. This is enough to reject
+//! thousands of them. But each login is written to the disk, which can take so long
+//! that everybody else would have to wait if there were no limit
+#define NEW_CONNECTIONS_TIME_LIMIT 100
+
+//! Within this time (in milliseconds), an IP address can open five times as many
+//! connections as it can have at the same time
+#define NEW_CONNECTIONS_PERIOD 10000
+
+/**
+ * Count the connections from the same IP address
+ *
+ * @param address     IP address and port, the port does not matter
+ * @param only_users  count only users who are logged in
+ */
+unsigned long ServerDispatch::CountConnections(const std::string &address, bool only_users)
+{
+    std::string::size_type length = address.find(':') + 1;
+    unsigned long count = 0;
+
+    std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
+    while (it != m_clients_by_socket.end()) {
+        ServerClient *client = it->second; it++;
+        if (only_users && client->m_name.empty()) continue;
+        if (client->m_ip.compare(0, length, address, 0, length) == 0) count++;
+    }
+    return count;
+}
+
+/**
+ * Check if another connection from an IP address can be accepted
+ */
+bool ServerDispatch::CheckAddressLimits(const std::string &address)
+{
+    if (CONNECTIONS_PER_IP_LIMIT == 0) return true;
+
+//  One connection more than allowed is accepted. A user can not log in with it, but
+//  gets a message about the reason, and the status page is still available
+    if (CountConnections(address, false) > CONNECTIONS_PER_IP_LIMIT) return false;
+
+//  Nobody has to connect again and again in a short time, except to try out
+//  passwords or to keep the server busy
+    if (next_period(m_new_connections_time, NEW_CONNECTIONS_PERIOD)) m_new_connections_by_ip.clear();
+    unsigned long &count = m_new_connections_by_ip[address.substr(0, address.find(':'))];
+    if (count >= 5 * CONNECTIONS_PER_IP_LIMIT) return false;
+    count++;
+    return true;
+}
+
+/**
+ * Close the oldest connection without a login to make room for a new one
+ *
+ * @return  false if everybody is logged in
+ */
+bool ServerDispatch::CloseOldestConnection()
+{
+    ServerClient *oldest = NULL;
+
+    std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
+    while (it != m_clients_by_socket.end()) {
+        ServerClient *client = it->second; it++;
+        if (!client->m_name.empty()) continue;
+        if (oldest == NULL || client->m_connection_time < oldest->m_connection_time) oldest = client;
+    }
+    if (oldest == NULL) return false;
+
+    server_log("too many connections, closing the oldest one without login ip=%s\n", oldest->m_ip.c_str());
+    delete oldest;
+    return true;
+}
+
+/**
+ * Close a new connection right away. There is only one log message per second, so
+ * nobody can fill the disk just by trying again and again.
+ */
+void ServerDispatch::RejectConnection(NLsocket socket, const std::string &address, const char *reason)
+{
+    tcp_close(socket);
+    m_rejected_connections++;
+
+    if (next_period(m_last_rejection_time, 1000))
+        server_log("rejected connection from %s, %s (%lu rejected so far)\n",
+            address.c_str(), reason, m_rejected_connections);
+}
+
 void ServerDispatch::HandleNewConnections()
 {
 //  Check timeouts for authentication
@@ -234,27 +331,62 @@ void ServerDispatch::HandleNewConnections()
         }
     }
 
-//  Check limit for the number of connections
-    if (m_clients_by_socket.size() >= CONNECTIONS_COUNT_LIMIT) return;
+//  check for new clients
+    do {
+        std::string address;
+        NLsocket newsock = tcp_accept(m_socket, address);
+        if (newsock == -1) return;
 
-//  check for a new client
-    std::string address;
-    NLsocket newsock = tcp_accept(m_socket, address);
-    if (newsock == -1) return;
+        if (!validate_ip(address)) {
+            RejectConnection(newsock, address, "address found in blacklist");
+            continue;
+        }
 
-    if (!validate_ip(address)) {
-        server_log("rejected connection from %s, address found in blacklist\n", address.c_str());
-        tcp_close(newsock);
-        return;
+        if (!CheckAddressLimits(address)) {
+            RejectConnection(newsock, address, "too many connections from this address");
+            continue;
+        }
+
+        if (m_clients_by_socket.size() >= CONNECTIONS_COUNT_LIMIT && !CloseOldestConnection()) {
+            RejectConnection(newsock, address, "too many connections");
+            continue;
+        }
+
+        server_log("accepted connection from %s\n", address.c_str());
+
+        ServerClient *client = CreateServerClient(newsock);
+        if (client == NULL) {
+            server_log("Error (client == NULL in ServerDispatch::HandleNewConnections)");
+            exit(1);
+        }
+        client->m_ip = address;
+
+    //  The login is usually already there
+        HandleClient(client);
+    } while (get_time_diff(now, get_time()) < NEW_CONNECTIONS_TIME_LIMIT);
+}
+
+/**
+ * Read the data from a client and process it. The client is deleted if the connection
+ * is lost or has to be closed.
+ */
+void ServerDispatch::HandleClient(ServerClient *client)
+{
+    int readlen = 0;
+    char buffer[4096];
+
+//  Never buffer more than the largest allowed packet, the rest has to wait
+    while (client->m_stream.size() < PACKET_HEADER_SIZE + PACKET_SIZE_LIMIT &&
+            (readlen = tcp_read(client->m_socket, buffer, sizeof(buffer))) > 0) {
+        client->m_stream.append(buffer, readlen);
+        client->count_received_bytes(readlen);
     }
-    server_log("accepted connection from %s\n", address.c_str());
 
-    ServerClient *client = CreateServerClient(newsock);
-    if (client == NULL) {
-        server_log("Error (client == NULL in ServerDispatch::HandleNewConnections)");
-        exit(1);
-    }
-    client->m_ip = address;
+//  Everything that arrived before a disconnect is still processed
+    bool disconnected = (readlen == -1);
+    bool finished = HandleSocket(client->m_socket);
+    if (client->m_error || (disconnected && finished && !client->m_http))
+        delete client;
 }
 
 void ServerDispatch::Run(NLsocket sock)
@@ -265,6 +397,10 @@ void ServerDispatch::Run(NLsocket sock)
     m_http_traffic_in  = 0;
     m_http_traffic_out = 0;
     m_socket           = sock;
+
+    m_rejected_connections = 0;
+    m_last_rejection_time  = 0;
+    m_new_connections_time = 0;
 
     while (1) {
 
@@ -279,21 +415,7 @@ void ServerDispatch::Run(NLsocket sock)
         std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
         while (it != m_clients_by_socket.end()) {
             ServerClient *client = it->second; it++;
-            int readlen = 0;
-            char buffer[4096];
-
-        //  Never buffer more than the largest allowed packet, the rest has to wait
-            while (client->m_stream.size() < PACKET_HEADER_SIZE + PACKET_SIZE_LIMIT &&
-                    (readlen = tcp_read(client->m_socket, buffer, sizeof(buffer))) > 0) {
-                client->m_stream.append(buffer, readlen);
-                client->count_received_bytes(readlen);
-            }
-
-        //  Everything that arrived before a disconnect is still processed
-            bool disconnected = (readlen == -1);
-            bool finished = HandleSocket(client->m_socket);
-            if (client->m_error || (disconnected && finished && !client->m_http))
-                delete client;
+            HandleClient(client);
         }
 
     //  Loop through the clients and write the packets
