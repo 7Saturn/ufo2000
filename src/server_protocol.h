@@ -66,6 +66,7 @@ class ServerClientUfo: public ServerClient
 {
     std::set<std::string>  m_challenged_opponents;
     bool                   m_busy;
+    bool                   m_login_delayed;
     std::string            m_realm;
     std::string            m_system;
     std::string            m_version;
@@ -75,7 +76,7 @@ public:
     static double          m_last_user_disconnect_time;
     
     ServerClientUfo(ServerDispatch *d, NLsocket s)
-        : ServerClient(d, s), m_busy(false), game(NULL) { }
+        : ServerClient(d, s), m_busy(false), m_login_delayed(false), game(NULL) { }
     virtual ~ServerClientUfo();
     bool recv_packet(NLuint id, const std::string &packet);
 
@@ -92,6 +93,7 @@ public:
     int position;
 
 private:
+    void logout();
     bool add_user(const std::string &username, const std::string &password);
     int validate_user(const std::string &username, const std::string &password);
 };

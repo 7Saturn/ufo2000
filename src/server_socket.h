@@ -64,6 +64,24 @@ int tcp_read(int socket, char *buffer, size_t size);
 int tcp_write(int socket, const char *data, size_t size);
 
 /**
+ * If a computer crashes or loses its network, it does not close its connections. So let
+ * the operating system check regularly if the other side still answers, and give up
+ * after a while. Then tcp_read() reports that the connection is lost. These checks also
+ * prevent that a router forgets a connection without traffic.
+ *
+ * @param seconds  time without any answer until the connection is considered lost
+ */
+void tcp_set_timeout(int socket, int seconds);
+
+/**
+ * Time since the computer on the other side has confirmed received data. It also does
+ * this while the client program is busy and does not answer.
+ *
+ * @return  milliseconds, or -1 if the operating system does not provide this information
+ */
+double tcp_last_confirmation(int socket);
+
+/**
  * Close a connection. The operating system still delivers the data that was
  * already sent, but this happens in the background.
  */

@@ -98,6 +98,8 @@ protected:
     unsigned long   m_ave_traffic_bytes;
     double          m_ave_traffic_time;
     double          m_connection_time;
+    double          m_last_receive_time;
+    double          m_check_time;
 
     std::string     m_ip;
     bool            m_http;
@@ -105,6 +107,7 @@ protected:
     void Run();
     void count_received_bytes(int bytes);
     bool send_waiting_data();
+    int check_connection();
 
 public:
     ServerClient(ServerDispatch *server, NLsocket socket);
@@ -116,7 +119,8 @@ public:
 //  This function sends a packet to the opponent of this user
     bool send_packet_opponent(NLuint id, const std::string &packet);
 
-//  Function that handles packets received from this client 
+//  Function that handles packets received from this client. If it returns false,
+//  the packet has to wait for the next round (or there was an error)
     virtual bool recv_packet(NLuint id, const std::string &packet) = 0;
 };
 
