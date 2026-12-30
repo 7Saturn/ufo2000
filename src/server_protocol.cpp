@@ -386,6 +386,12 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
             break;
         }
         case SRV_CHALLENGE: {
+        //  Nobody can play against themselves
+            if (packet == m_name) {
+                server_log("challenge refused: '%s' vs '%s'\n", m_name.c_str(), packet.c_str());
+                break;
+            }
+
         //  Check that the opponent is currently online
             std::map<std::string, ServerClient *>::iterator it = m_server->m_clients_by_name.find(packet);
             if (it == m_server->m_clients_by_name.end()) {
@@ -407,8 +413,21 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
             if (opponent->m_challenged_opponents.find(m_name) != opponent->m_challenged_opponents.end()) {
             //  opponent found in the challenge list
                 long int game_id = Server_Game_UFO::CreateGame(opponent->m_name, m_name);
-                Server_Game_UFO::ActivatePlayer(game_id, this);
-                Server_Game_UFO::ActivatePlayer(game_id, opponent);
+                if (game_id == 0 ||
+                    !Server_Game_UFO::ActivatePlayer(game_id, this) ||
+                    !Server_Game_UFO::ActivatePlayer(game_id, opponent)) {
+                //  The match could not be stored, so both players stay in the lobby
+                    server_log("game start failed: '%s' vs '%s'\n", m_name.c_str(), packet.c_str());
+                    if (game)
+                        Server_Game_UFO::DeactivatePlayer(this);
+                    opponent->m_challenged_opponents.erase(m_name);
+                    m_challenged_opponents.erase(packet);
+                    send_packet_back(SRV_DECLINE_CHALLENGE, packet);
+                    opponent->send_packet_back(SRV_DECLINE_CHALLENGE, m_name);
+                    send_packet_back(SRV_MESSAGE, "server: The match could not be started");
+                    opponent->send_packet_back(SRV_MESSAGE, "server: The match could not be started");
+                    break;
+                }
                 debug_game_id = game_id;
                 opponent->debug_game_id = game_id;
 
@@ -480,8 +499,7 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
         case SRV_GAME_CONTINUE_REQUEST: {
             int game_id = db_conn.executeint32("select max(game) from ufo2000_game_players where player='%q';", m_name.c_str());
             debug_game_id = game_id;
-            if(game_id > 0) {
-                Server_Game_UFO::ActivatePlayer(game_id, this);
+            if(game_id > 0 && Server_Game_UFO::ActivatePlayer(game_id, this)) {
                 int players_position = db_conn.executeint32("select position from ufo2000_game_players where player='%q' and game=%d;", m_name.c_str(), game_id);
                 int last_sended_packet = db_conn.executeint32("select last_sended_packet from ufo2000_game_players where player='%q' and game=%d;", m_name.c_str(), game_id);
                 char pos_str_buffer[100];

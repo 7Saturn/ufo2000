@@ -29,12 +29,14 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 class Server_Game_UFO
 {
 public:
-    //! Creating record about a new game between a chosen users.
+    //! Creating record about a new game between a chosen users. Returns 0
+    //! if the match could not be stored.
     static long int CreateGame(std::string playername1,std::string playername2);
     //! User tries to play in his unfinished game. If game is active (the opponent
     //! is active), method returns pointer to existing object, otherwise
-    //! method creates a new object.
-    static void ActivatePlayer(int game_id,ServerClientUfo* player);
+    //! method creates a new object. Returns false if the user does not take
+    //! part in this match.
+    static bool ActivatePlayer(int game_id,ServerClientUfo* player);
     //! The user is getting offline, if his opponent is offline, the game
     //! object can be deleted till a next user activation.
     static void DeactivatePlayer(ServerClientUfo* player);
