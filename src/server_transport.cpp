@@ -145,14 +145,25 @@ static bool stream_to_socket(NLsocket socket, std::string &stream)
 
 #ifdef ENABLE_UFO2K_SERVER
 
-void ServerDispatch::HandleSocket(NLsocket socket)
+//! Maximum number of packets from one client that are processed in one round
+#define PACKETS_PER_ROUND_LIMIT 100
+
+/**
+ * Process the data that was received from a client
+ *
+ * @return  true  - everything is processed\n
+ *          false - there may be more packets, they have to wait for the next round
+ */
+bool ServerDispatch::HandleSocket(NLsocket socket)
 {
     ServerClient *client = m_clients_by_socket[socket];
     std::string &stream = client->m_stream;
 
-    NLuint id;
-    std::string packet;
-    int err;
+    if (client->m_http) {
+    //  The reply is already prepared, the rest of the request does not matter
+        stream.clear();
+        return true;
+    }
 
     if (client->m_name.empty() && stream.size() >= 3 && stream[0] == 'G' && 
         stream[1] == 'E' && stream[2] == 'T') {
@@ -167,14 +178,26 @@ void ServerDispatch::HandleSocket(NLsocket socket)
         http_reply += html_body;
         client->m_stream_out += http_reply;
         server_log("http request from %s\n", client->m_ip.c_str());
-        return;
+        return true;
     }
 
-    while ((err = stream_to_packet(stream, id, packet)) == 1)
-        client->recv_packet(id, packet);
+    for (int i = 0; i < PACKETS_PER_ROUND_LIMIT; i++) {
+        NLuint id;
+        std::string packet;
 
-    if (err < 0 || client->m_error)
-        delete client;
+        int result = stream_to_packet(stream, id, packet);
+        if (result == 0) return true;
+        if (result < 0) {
+            client->m_error = true;
+            return true;
+        }
+
+        client->recv_packet(id, packet);
+    //  The connection will be closed, so ignore everything after an error
+        if (client->m_error) return true;
+    }
+
+    return false;
 }
 
 void ServerDispatch::HandleNewConnections()
@@ -250,13 +273,14 @@ void ServerDispatch::Run(NLsocket sock)
         std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
         while (it != m_clients_by_socket.end()) {
             ServerClient *client = it->second; it++;
-            bool data_received = false;
-            int readlen;
+            bool disconnected = false;
+            int readlen = 0;
             NLbyte buffer[128];
 
-            while ((readlen = nlRead(client->m_socket, buffer, sizeof(buffer))) > 0) {
+        //  Never buffer more than the largest allowed packet, the rest has to wait
+            while (client->m_stream.size() < PACKET_HEADER_SIZE + PACKET_SIZE_LIMIT &&
+                    (readlen = nlRead(client->m_socket, buffer, sizeof(buffer))) > 0) {
                 client->m_stream.append(buffer, readlen);
-                data_received = true;
             //  Check for traffic limit
                 unsigned long ave_traffic = nlGetSocketStat(client->m_socket, NL_AVE_BYTES_RECEIVED);
                 if (ave_traffic > client->m_max_ave_traffic)
@@ -266,15 +290,17 @@ void ServerDispatch::Run(NLsocket sock)
             if (readlen == NL_INVALID) {
                 NLenum err = nlGetError();
                 if (err == NL_SOCK_DISCONNECT || err == NL_MESSAGE_END) {
-                    client->m_error = true;
+                    disconnected = true;
                 } else {
                     server_log("socket read error %d: user '%s' from %s\n",
                         err, client->m_name.c_str(), client->m_ip.c_str());
                 }
             }
 
-            if (data_received || client->m_error)
-                HandleSocket(client->m_socket);
+        //  Everything that arrived before a disconnect is still processed
+            bool finished = HandleSocket(client->m_socket);
+            if (client->m_error || (disconnected && finished && !client->m_http))
+                delete client;
         }
 
     //  Loop through the clients and write the packets
@@ -295,7 +321,7 @@ void ServerDispatch::Run(NLsocket sock)
                     err, client->m_name.c_str(), client->m_ip.c_str());
             }
 
-            if (client->m_http && client->m_stream_out.empty())
+            if (client->m_http && (size_written == NL_INVALID || client->m_stream_out.empty()))
                 delete client;
         }
 

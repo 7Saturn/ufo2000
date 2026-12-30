@@ -131,7 +131,7 @@ public:
     unsigned long                         m_http_traffic_out;
 
     void HandleNewConnections();
-    void HandleSocket(NLsocket socket);
+    bool HandleSocket(NLsocket socket);
 public:
     void Run(NLsocket sock);
     virtual ~ServerDispatch() {}
