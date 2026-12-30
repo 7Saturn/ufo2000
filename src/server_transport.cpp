@@ -22,7 +22,6 @@ along with this program; if not, write to the Free Software
 Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 */
 
-#include <vector>
 #include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
@@ -85,7 +84,6 @@ ServerClient::~ServerClient()
     }
     m_server->m_clients_by_socket.erase(m_socket);
     if (m_name != "") m_server->m_clients_by_name.erase(m_name);
-    nlGroupDeleteSocket(m_server->m_group, m_socket);
     nlClose(m_socket);
 
     server_log("connection closed (name='%s', max_ave_traffic=%d, ip=%s)\n", 
@@ -220,7 +218,6 @@ void ServerDispatch::HandleNewConnections()
         server_log("accepted connection from %s\n", nlAddrToString(&addr, string));
     }
 
-    nlGroupAddSocket(m_group, newsock);
     ServerClient *client = CreateServerClient(newsock);
     if (client == NULL) {
         server_log("Error (client == NULL in ServerDispatch::HandleNewConnections)");
@@ -231,16 +228,12 @@ void ServerDispatch::HandleNewConnections()
 
 void ServerDispatch::Run(NLsocket sock)
 {
-    static std::vector<NLsocket> s;
-
     nlTime(&m_connection_time);
     m_traffic_in       = 0;
     m_traffic_out      = 0;
     m_http_traffic_in  = 0;
     m_http_traffic_out = 0;
     m_socket           = sock;
-
-    m_group = nlGroupCreate();
 
     while (1) {
 
@@ -251,24 +244,21 @@ void ServerDispatch::Run(NLsocket sock)
 
         HandleNewConnections();
         
-    //  Check for incoming messages
-        if (s.size() < CONNECTIONS_COUNT_LIMIT) s.resize(CONNECTIONS_COUNT_LIMIT);
-        NLint count = nlPollGroup(m_group, NL_READ_STATUS, &s[0], CONNECTIONS_COUNT_LIMIT, 0);
-        if (count == NL_INVALID) {
-            server_log("Warning (count == NL_INVALID in ServerDispatch::Run)");
-            continue;
-        }
-
-    //  Loop through the clients and read the packets
-        for (NLint i = 0; i < count; i++) {
-            ServerClient *client = m_clients_by_socket[s[i]];
+    //  Loop through the clients and read the packets. This does not use the socket
+    //  groups of HawkNL: as soon as a socket is removed from a full group (16, 32,
+    //  64... sockets), HawkNL does not accept any further sockets in this group.
+        std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
+        while (it != m_clients_by_socket.end()) {
+            ServerClient *client = it->second; it++;
+            bool data_received = false;
             int readlen;
             NLbyte buffer[128];
 
-            while ((readlen = nlRead(s[i], buffer, sizeof(buffer))) > 0) {
+            while ((readlen = nlRead(client->m_socket, buffer, sizeof(buffer))) > 0) {
                 client->m_stream.append(buffer, readlen);
+                data_received = true;
             //  Check for traffic limit
-                unsigned long ave_traffic = nlGetSocketStat(s[i], NL_AVE_BYTES_RECEIVED);
+                unsigned long ave_traffic = nlGetSocketStat(client->m_socket, NL_AVE_BYTES_RECEIVED);
                 if (ave_traffic > client->m_max_ave_traffic)
                     client->m_max_ave_traffic = ave_traffic;
             }
@@ -283,11 +273,12 @@ void ServerDispatch::Run(NLsocket sock)
                 }
             }
 
-            HandleSocket(s[i]);
+            if (data_received || client->m_error)
+                HandleSocket(client->m_socket);
         }
 
     //  Loop through the clients and write the packets
-        std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
+        it = m_clients_by_socket.begin();
         while (it != m_clients_by_socket.end()) {
             ServerClient *client = it->second; it++;
             if (client->m_stream_out.empty()) continue;
