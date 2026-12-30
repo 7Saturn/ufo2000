@@ -13,9 +13,9 @@
 # The game depends on allegro (4.x), expat, freetype and libpng libraries,   #
 # so you need to install them before running make.                           #
 #                                                                            #
-# HawkNL library (version 1.68) is also needed unless you are building       #
-# linux/unix ufo2000 client program (the game itself). There are plans       #
-# to get rid of HawkNL completely.                                           #
+# HawkNL library (version 1.68) is only needed for the Windows version of    #
+# the client program (the game itself). There are plans to get rid of HawkNL #
+# completely.                                                                #
 #                                                                            #
 # ufo2000 server also needs SQLite library (version 3).                      #
 #                                                                            #
@@ -138,7 +138,7 @@ SRCS = bullet.cpp cell.cpp config.cpp connect.cpp crc32.cpp           \
 SRCS_SERVER = server_config.cpp server_main.cpp server_protocol.cpp   \
               server_config.cpp \
               server_game.cpp md5.c                                   \
-              server_transport.cpp $(SRCS_LUALIB)                     \
+              server_transport.cpp server_socket.cpp $(SRCS_LUALIB)   \
               sqlite3_command.cpp sqlite3_connection.cpp              \
               sqlite3_internal.cpp sqlite3_reader.cpp                 \
               sqlite3_command.cpp sqlite3_connection.cpp              \
@@ -190,12 +190,14 @@ ifdef win32
 	NAME := ${addsuffix .exe,$(NAME)}
 	SERVER_NAME := ${addsuffix .exe,$(SERVER_NAME)}
 	LUA_NAME := ${addsuffix .exe,$(LUA_NAME)}
-	CFLAGS += -DWIN32 -DHAVE_HAWKNL -DALLEGRO_STATICLINK \
+	CFLAGS += -DWIN32 -DALLEGRO_STATICLINK \
 	          -I mingw-libs/include -I mingw-libs/include/freetype2 \
 	          -L mingw-libs/lib
+	# Only the client uses HawkNL, the server has its own socket code
+	CLIENT_CFLAGS += -DHAVE_HAWKNL
 	LIBS += -lNL_s -lalleg_s -lws2_32 -lkernel32 -luser32 -lgdi32 -lcomdlg32 \
 	        -lole32 -ldinput -lddraw -ldxguid -lwinmm -ldsound
-	SERVER_LIBS += -lNL_s -lws2_32
+	SERVER_LIBS += -lws2_32
 ifdef no_exchndl
 	CFLAGS += -DNO_EXCHNDL
 else
@@ -208,10 +210,10 @@ else
 	CFLAGS += $(INCLUDES)
 ifdef static	
 	LIBS := -static $(LIBS) ${shell allegro-config --libs}
-	SERVER_LIBS += -static -lNL -pthread
+	SERVER_LIBS += -static -pthread
 else
 	LIBS += -pthread ${shell allegro-config --libs}
-	SERVER_LIBS += -lNL -pthread
+	SERVER_LIBS += -pthread
 endif
 endif
 
@@ -255,16 +257,16 @@ $(OBJDIR)-srv:
 	mkdir $(OBJDIR)-srv
 
 $(OBJDIR)-srv/%.o: %.cpp
-	$(CXX) -MMD $(CFLAGS) -DENABLE_UFO2K_SERVER -DHAVE_HAWKNL -c $< -o $@
+	$(CXX) -MMD $(CFLAGS) -DENABLE_UFO2K_SERVER -c $< -o $@
 
 $(OBJDIR)-srv/%.o: %.c
-	$(CXX) -x c -MMD $(CFLAGS) -DENABLE_UFO2K_SERVER -DHAVE_HAWKNL -c $< -o $@
+	$(CXX) -x c -MMD $(CFLAGS) -DENABLE_UFO2K_SERVER -c $< -o $@
 
 $(OBJDIR)/%.o: %.cpp
-	$(CXX) -MMD $(CFLAGS) -c $< -o $@
+	$(CXX) -MMD $(CFLAGS) $(CLIENT_CFLAGS) -c $< -o $@
 
 $(OBJDIR)/%.o: %.c
-	$(CXX) -x c -MMD $(CFLAGS) -c $< -o $@
+	$(CXX) -x c -MMD $(CFLAGS) $(CLIENT_CFLAGS) -c $< -o $@
 
 $(NAME): $(OBJS)
 	$(CXX) $(CFLAGS) -o $@ $^ $(LIBS) $(SUBSYSTEM)

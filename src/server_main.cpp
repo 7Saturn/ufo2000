@@ -24,10 +24,12 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <nl.h>
+#include <string.h>
+#include <errno.h>
 #include <signal.h>
 #include "server.h"
 #include "server_config.h"
+#include "server_socket.h"
 
 #ifdef WIN32
 #include <windows.h>
@@ -209,19 +211,6 @@ static void set_signal_handlers()
 
 #endif
 
-void printErrorExit(void)
-{
-	NLenum err = nlGetError();
-
-	if (err == NL_SYSTEM_ERROR)
-		server_log("System error: %s\n", nlGetSystemErrorStr(nlGetSystemError()));
-	else
-		server_log("HawkNL error: %s\n", nlGetErrorStr(err));
-
-	nlShutdown();
-	exit(1);
-}
-
 /** test if we can read and write a file with stdio functions */
 static bool test_file_rw(const std::string *pn, std::string *err)
 {
@@ -361,9 +350,6 @@ int main(int argc, char *argv[])
 	SetCurrentDirectory(ufo2000_dir);
 #endif
 
-	NLsocket serversock;
-	NLenum   type = NL_IP;/* default network type */
-
     std::string *cfg_pathname = find_config_file(argc, argv);
 
     load_config(*cfg_pathname);
@@ -374,18 +360,11 @@ int main(int argc, char *argv[])
     write_pid_file();
 #endif
 
-    if (!nlInit()) printErrorExit();
-    if (!nlSelectNetwork(type)) printErrorExit();
-
-    nlEnable(NL_SOCKET_STATS);
-    serversock = nlOpen(g_srv_tcp_port, NL_RELIABLE);
-
-    if (serversock == NL_INVALID) printErrorExit();
-
-    if (!nlListen(serversock))       /* let's listen on this socket */
-    {
-        nlClose(serversock);
-        printErrorExit();
+    std::string error_message;
+    NLsocket serversock = tcp_listen(g_srv_tcp_port, error_message);
+    if (serversock == -1) {
+        server_log("Can not open port %lu: %s\n", g_srv_tcp_port, error_message.c_str());
+        exit(1);
     }
 
 #ifndef WIN32
@@ -398,7 +377,6 @@ int main(int argc, char *argv[])
 	server->Run(serversock);
 	delete server;
 
-    nlShutdown();
 #ifndef WIN32
     remove_pid_file();
 #endif

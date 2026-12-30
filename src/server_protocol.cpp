@@ -21,10 +21,12 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdexcept>
 
 #include "server_protocol.h"
 #include "server_config.h"
+#include "server_socket.h"
 #include "server_game.h"
 #include "md5/md5.h"
 
@@ -71,7 +73,7 @@ bool split_with_colon(const std::string &str, std::string &login, std::string &p
 #ifdef ENABLE_UFO2K_SERVER
 
 std::string ServerClientUfo::m_last_user_name = "";
-NLtime      ServerClientUfo::m_last_user_disconnect_time;
+double      ServerClientUfo::m_last_user_disconnect_time = 0;
 int         ServerClientUfo::m_games_started = 0;
 
 static std::string time_to_string(double t)
@@ -103,8 +105,7 @@ static std::string num_to_string(int x)
 
 void ServerDispatch::MakeHtmlReport(std::string &html_body)
 {
-    NLtime now;
-    nlTime(&now);
+    double now = get_time();
 
     long traffic_in_cur = 0;
     long traffic_out_cur = 0;
@@ -133,11 +134,11 @@ void ServerDispatch::MakeHtmlReport(std::string &html_body)
         html_body += "<td>";
         html_body += client->get_system() == "" ? "?" : client->get_system();
         html_body += "<td>";
-        html_body += num_to_string(nlGetSocketStat(client->m_socket, NL_BYTES_RECEIVED));
-        traffic_in_cur += nlGetSocketStat(client->m_socket, NL_BYTES_RECEIVED);
+        html_body += num_to_string(client->m_traffic_in);
+        traffic_in_cur += client->m_traffic_in;
         html_body += "<td>";
-        html_body += num_to_string(nlGetSocketStat(client->m_socket, NL_BYTES_SENT));
-        traffic_out_cur += nlGetSocketStat(client->m_socket, NL_BYTES_SENT);
+        html_body += num_to_string(client->m_traffic_out);
+        traffic_out_cur += client->m_traffic_out;
         html_body += "<td>";
         html_body += num_to_string(client->m_max_ave_traffic);
         html_body += "<td>";
@@ -216,7 +217,7 @@ ServerClientUfo::~ServerClientUfo()
 
         // Save the name and disconnect time of user
         m_last_user_name = m_name;
-        nlTime(&m_last_user_disconnect_time);
+        m_last_user_disconnect_time = get_time();
     }
 }
 
@@ -377,8 +378,7 @@ bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
 
         //  If we are alone on the server, show information about the last user disconnected
             if (m_server->m_clients_by_name.size() == 0 && !m_last_user_name.empty()) {
-                NLtime now;
-                nlTime(&now);
+                double now = get_time();
                 std::string message;
                 send_packet_back(SRV_MESSAGE, "server: There are no other users connected now");
                 send_packet_back(SRV_MESSAGE, "server: You have to wait for someone else before you can play games");
@@ -591,7 +591,7 @@ int ServerClientUfo::validate_user(const std::string &username, const std::strin
     return -1;
 }
 
-#endif
+#else
 
 bool ClientServerUfo::login(
     const std::string &name,
@@ -651,3 +651,4 @@ bool ClientServerUfo::resume_game_debug(std::string game_id)
     return true;
 }
 
+#endif
