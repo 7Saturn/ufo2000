@@ -94,7 +94,9 @@ int Explosive::on_hand(Item *it)
 		ip = platoon_local->find_item(it, lev, col, row);
 	if (ip == NULL)
 		ip = platoon_remote->find_item(it, lev, col, row);
-	ASSERT(ip != NULL);
+	// Perhaps a player has just picked it up, or the soldier is stunned
+	if (ip == NULL || !map->cell_inside(lev, col, row))
+		return 1;
 
 	iplace = map->find_place_num(ip, lev, col, row);
 	ASSERT(iplace != -1);
@@ -143,7 +145,8 @@ int Explosive::detonate(int SID, Item *it)
 		ip = platoon_local->find_item(it, lev, col, row);
 	if (ip == NULL)
 		ip = platoon_remote->find_item(it, lev, col, row);
-	ASSERT(ip != NULL);
+	if (ip == NULL || !map->cell_inside(lev, col, row))
+		return 0;
 
 	iplace = map->find_place_num(ip, lev, col, row);
 	ASSERT(iplace != -1);

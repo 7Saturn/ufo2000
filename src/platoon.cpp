@@ -67,6 +67,7 @@ Platoon::Platoon(int PID, PLAYERDATA * pd, DeployType dep_type)
 {
     StatEntry *current;
     ID = PID;
+    man = NULL;
     size = pd->size;
     memset(m_seen, 0, sizeof(m_seen));
     

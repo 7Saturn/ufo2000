@@ -1083,29 +1083,29 @@ void closemain()
 
 
 /**
- * Buffer that stores gamestate information indexed by gamestate crc.
- * It is used for debugging network synchronization bugs when gamestate
- * becomes different on local and remote computers.
+ * Get a text with the complete state of the game. It is used for debugging
+ * network synchronization bugs when gamestate becomes different on local and
+ * remote computers.
  */
-static std::map<int, std::string> g_eot_save;
-#define CRCBUFFSIZE 1048576
-
-int build_crc()
+static std::string build_gamestate()
 {
-    char *buf = new char[CRCBUFFSIZE];
-    memset(buf, 0, CRCBUFFSIZE);
+    char *buf = new char[GAMESTATE_SIZE_LIMIT];
     int buf_size = 0;
     
     p1->eot_save(buf, buf_size);
     p2->eot_save(buf, buf_size);
     g_map->eot_save(buf, buf_size);
         
-    int crc = crc16(buf);
-    g_eot_save[crc] = std::string(buf, buf_size);
+    std::string gamestate(buf, buf_size);
 
     delete [] buf;
 
-    return crc;
+    return gamestate;
+}
+
+int build_crc()
+{
+    return crc16(build_gamestate().c_str());
 }
 
 /**
@@ -1120,17 +1120,15 @@ bool nomoves()
 /**
  * Function that saves game state information to a text file
  */
-static void dump_gamestate_on_crc_error(int crc1, int crc2)
+static void dump_gamestate_on_crc_error(int crc, const std::string &remote_gamestate, const std::string &gamestate)
 {
-    if (g_eot_save.find(crc1) == g_eot_save.end()) return;
-    if (g_eot_save.find(crc2) == g_eot_save.end()) return;    
     char filename[128];
-    sprintf(filename, "$(home)/crc_error_%d.txt", crc1);
+    sprintf(filename, "$(home)/crc_error_%d.txt", crc);
     int fh = open(F(filename), O_CREAT | O_TRUNC | O_RDWR | O_BINARY, 0644);
     if (fh != -1) {
         write(fh, g_version_id.data(), g_version_id.size());
-        write(fh, g_eot_save[crc1].data(), g_eot_save[crc1].size());
-        write(fh, g_eot_save[crc2].data(), g_eot_save[crc2].size());
+        write(fh, remote_gamestate.data(), remote_gamestate.size());
+        write(fh, gamestate.data(), gamestate.size());
         close(fh);
     }
 }
@@ -1142,9 +1140,10 @@ static bool g_crc_error_flag = false;
  * Function that calculates current game state crc 
  * and compares it with the value received from the remote computer (crc argument)
  */
-void check_crc(int crc)
+static void check_crc(int crc, const std::string &remote_gamestate)
 {
-    int bcrc = build_crc();
+    std::string gamestate = build_gamestate();
+    int bcrc = crc16(gamestate.c_str());
     if (crc != bcrc && !g_crc_error_flag) {
         g_crc_error_flag = true;
         g_console->printf(COLOR_SYS_FAIL, _("Error: game state on your an remote computers got out of sync."));
@@ -1153,10 +1152,8 @@ void check_crc(int crc)
         net->send_debug_message("crc error");
         battle_report("# %s: %d <> %d\n", _("Remote game state checksum is not equal to local"), crc, bcrc );
 
-        dump_gamestate_on_crc_error(crc, bcrc);
+        dump_gamestate_on_crc_error(crc, remote_gamestate, gamestate);
     }
-
-    g_eot_save.empty();
 }
 
 /**
@@ -1165,8 +1162,6 @@ void check_crc(int crc)
  */
 void switch_turn()
 {
-    CONFIRM_REQUESTED = 0; // ???
-
     turn++;
     g_map->step();
 
@@ -1234,8 +1229,8 @@ void send_turn()
     update_visibility();
     switch_turn();
     
-    int crc = build_crc();
-    net->send_endturn(crc, g_eot_save[crc]);
+    std::string gamestate = build_gamestate();
+    net->send_endturn(crc16(gamestate.c_str()), gamestate);
     
     battle_report("# %s: %d\n", _("Turn end"), turn );
     g_console->printf(COLOR_VIOLET00, "%s", _("Turn end") );
@@ -1285,11 +1280,6 @@ int GAMELOOP = 0;
 
 void recv_turn(int crc, const std::string &data)
 {
-     
-    g_eot_save[crc] = data;
-    
-    if (!GAMELOOP) return;
-
     // In replay mode pass of the turn is simple
     if (net->gametype == GAME_TYPE_REPLAY) {
         switch_turn();
@@ -1307,7 +1297,7 @@ void recv_turn(int crc, const std::string &data)
     update_visibility();
     switch_turn();
     
-    check_crc(crc);
+    check_crc(crc, data);
 
     platoon_local->restore();
     update_visibility();

@@ -54,20 +54,18 @@ enum Command {CMD_MESSAGE = -2, CMD_NONE = -1,
 class Packet
 {
 private:
-    //Warning, change the data size only if you also change it in multiplay.cpp - Net::recv
-    //Replays depend on the buffersize
-    char data[100000]; // BUG: possible buffer overflow
-    int cur, size;
-    static char *strCommand[COMMAND_NUM];
+    std::string data;
+    std::string::size_type cur; //!< position of the next value when reading
+    static const char *strCommand[COMMAND_NUM];
 public:
     int Position; //!< 1 - the sender is a player going first, 2 - second
     Packet();
     void reset();
     void create(Command cmd);
-    Command command(char *buf, int buf_size);
+    Command command(const std::string &packet);
 
-    inline char *str() { return data; }
-    inline int str_len() { return size; }
+    inline const char *str() { return data.c_str(); }
+    inline int str_len() { return data.size(); }
 
     Packet &operator<<(int i);
     Packet &operator>>(int &i);

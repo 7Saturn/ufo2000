@@ -118,6 +118,7 @@ SRCS = bullet.cpp cell.cpp config.cpp connect.cpp crc32.cpp           \
        editor.cpp explo.cpp font.cpp icon.cpp inventory.cpp item.cpp  \
        keys.cpp main.cpp mainmenu.cpp map.cpp map_pathfind.cpp        \
        minimap.cpp mouse.cpp multiplay.cpp music.cpp packet.cpp       \
+       packet_format.cpp                                              \
        pck.cpp persist.cpp place.cpp platoon.cpp position.cpp         \
        random.cpp scenario.cpp server_gui.cpp server_socket.cpp       \
        server_protocol.cpp server_transport.cpp skin.cpp soldier.cpp  \
@@ -133,7 +134,7 @@ SRCS = bullet.cpp cell.cpp config.cpp connect.cpp crc32.cpp           \
 
 SRCS_SERVER = server_config.cpp server_main.cpp server_protocol.cpp   \
               server_config.cpp \
-              server_game.cpp md5.c                                   \
+              server_game.cpp packet_format.cpp md5.c                 \
               server_transport.cpp server_socket.cpp $(SRCS_LUALIB)   \
               sqlite3_command.cpp sqlite3_connection.cpp              \
               sqlite3_internal.cpp sqlite3_reader.cpp                 \

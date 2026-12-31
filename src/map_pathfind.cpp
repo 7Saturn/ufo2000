@@ -49,7 +49,7 @@ static int TU, TU_max, TU_color;
 
 void Map::draw_path_from(Soldier * s)
 {
-    char way[100];
+    char way[MAX_WAY_LENGTH];
     int waylen = pathfind(s->z, s->x, s->y, sel_lev, sel_col, sel_row, s->can_fly(), s->is_panicking(), way, PF_DISPLAY);
     TU = s->ud.CurTU;
     if (s->state() == SIT) TU -= 8;     //time to stand up
@@ -257,13 +257,15 @@ int Pathfinding::pathfind(Map* _map,int sz, int sx, int sy, int dz, int dx, int 
 
     if(!pf_info(dz, dx, dy)->path_is_known) return 0;
 
-    //Backward tracking of the path
+    //Backward tracking of the path. Only the beginning of a very long path is
+    //stored, because nobody has enough time units to walk that far in one turn
     pathfinding_info* cur_pf=pf_info(dz, dx, dy);
     for (i = pf_info(dz, dx, dy)->steps_num; i > 0; i--) {
-        way[i] = cur_pf->prev_dir;
+        if (i < MAX_WAY_LENGTH) way[i] = cur_pf->prev_dir;
         cur_pf=cur_pf->prev_point;
     }
 
+    if (pf_info(dz, dx, dy)->steps_num >= MAX_WAY_LENGTH) return MAX_WAY_LENGTH;
     return pf_info(dz, dx, dy)->steps_num + 1;
 }
 

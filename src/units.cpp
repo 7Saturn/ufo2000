@@ -141,10 +141,8 @@ int Units::add(int num, const char *nm, int ct)
         ASSERT(false);
         return 0;
     }
-    if (ustrlen(nm) > MAN_NAME_LEN) {
-        ASSERT(false);
+    if (ustrlen(nm) > MAN_NAME_LEN || strlen(nm) >= MAN_NAME_BUFSIZE)
         return 0;
-    }
     size = num;
     strcpy(name[size], nm);
     cost[size] = ct;

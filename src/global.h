@@ -198,47 +198,7 @@ struct GEODATA
     uint8  mapdata[36];  //!< The actual map data - refers to the number at the end of map name; i.e. urban12 would be number
 };
 
-// Name length limit in characters
-#define MAN_NAME_LEN 22
-// Name buffer size (each character can take up to 6 bytes in UTF-8)
-#define MAN_NAME_BUFSIZE (MAN_NAME_LEN * 6 + 1) 
-
-#pragma pack(1)
-struct MANDATA
-{
-    char          Name[MAN_NAME_BUFSIZE];
-    unsigned char TimeUnits;    //!< TU each turn for actions
-    unsigned char Health;       //!< Hitpoints: when down to 0, soldier dies
-    unsigned char Stamina;      //!< Actions like walking consume TU as well as energy
-    unsigned char Reactions;    //!< Gives chances for reaction-fire
-    unsigned char Strength;     //!< How much the soldier can carry without strain
-    unsigned char Firing;       //!< Accuracy at firing weapons
-    unsigned char Throwing;     //!< Accuracy at throwing (Grenades etc.)
-    unsigned char Bravery;      //!< Bravery
-    unsigned char SkinType;
-    unsigned char fFemale;
-    unsigned char Appearance;
-}
-#ifdef __GNUC__
-__attribute__((packed))
-#endif
-;
-#pragma pack()
-
-#pragma pack(1)
-struct ITEMDATA
-{
-    uint8  num;
-    uint32 item_type[100];
-    uint8  place[100];
-    uint8  x[100];
-    uint8  y[100];
-}
-#ifdef __GNUC__
-__attribute__((packed))
-#endif
-;
-#pragma pack()
+#include "unit_data.h"
 
 #pragma pack(1)
 struct PLAYERDATA
@@ -347,7 +307,6 @@ extern int debug_save_state_sender;
 extern int debug_save_state_id;
 
 extern int turn;
-extern int CONFIRM_REQUESTED;
 extern DATAFILE *datafile;
 extern int NOTICEremote;
 extern Wind *info_win;
@@ -368,7 +327,9 @@ bool loadgame_stream(std::istream &stream);
 void savegame(const char *filename, int compress = 0);
 void savegame_stream(std::ostream &stream);
 
-void check_crc(int crc);
+// Maximum size of the text that describes the game state at the end of a turn,
+// the largest map takes up to 60 * 60 * 16 cells with 4 numbers each
+#define GAMESTATE_SIZE_LIMIT 4194304
 void recv_turn(int crc, const std::string &data);
 void send_turn();
 
@@ -413,6 +374,9 @@ void set_status_message(
 #define CELL_SCR_Y 8
 #define CELL_SCR_Z 24
 #define MAP_LEVEL_LIMIT 16
+
+// Maximum number of steps on the way of a soldier that are stored
+#define MAX_WAY_LENGTH 100
 
 #include "../ufo2000.h"
 

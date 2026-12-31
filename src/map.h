@@ -402,6 +402,7 @@ public:
     uint32 get_crc32() { return m_crc32; }
     const std::string &get_name() { return m_name; }
 
+    bool valid_block(int index);
     bool create_geodata(GEODATA &gd);
 };
 

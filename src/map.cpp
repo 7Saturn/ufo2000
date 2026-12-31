@@ -284,6 +284,7 @@ void Map::loadmaps(unsigned char *_map)
 
 				mcol = (int)((mindex - 1) % map_x) + _x;
 				mrow = (int)((mindex - 1) / map_x) + _y;
+				if (!cell_inside(mlev, mcol, mrow)) continue;
 				
 				lua_pushnumber(L, mindex);
 				lua_gettable(L, -2);
@@ -2081,8 +2082,11 @@ int Map::valid_GEODATA(GEODATA *md)
 
     if ((md->x_size > 6) || (md->y_size > 6) ||
         (md->x_size < 2) || (md->y_size < 2) ||
-        (md->z_size > MAP_LEVEL_LIMIT) || terrain_name == "") return 0;
-        
+        (md->z_size > MAP_LEVEL_LIMIT) || (md->z_size < 1) || terrain_name == "") return 0;
+
+    for (int i = 0; i < md->x_size * md->y_size; i++)
+        if (!terrain_set->terrain[md->terrain]->valid_block(md->mapdata[i])) return 0;
+
     if (net->is_network_game() && 
         g_net_allowed_terrains.find(terrain_name) == g_net_allowed_terrains.end()) return 0;
 
@@ -2420,6 +2424,16 @@ int Terrain::get_random_block()
     }
     ASSERT(false);
     return -1;
+}
+
+/**
+ * Check a number from the map data. It can either be a map block that exists,
+ * or the mark for a part of a larger block.
+ */
+bool Terrain::valid_block(int index)
+{
+    if (index == 0xFE) return true;
+    return index < (int)m_blocks.size() && m_blocks[index].x_size > 0;
 }
 
 bool Terrain::create_geodata(GEODATA &gd)

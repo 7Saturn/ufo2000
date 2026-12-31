@@ -216,7 +216,8 @@ Soldier::~Soldier()
 void Soldier::initialize()
 {
     process_MANDATA();
-    process_ITEMDATA();
+    bool items_ok = process_ITEMDATA();
+    ASSERT(items_ok);
 
     ud.CurTU = ud.MaxTU;
     ud.CurHealth = ud.MaxHealth;
@@ -279,6 +280,9 @@ void Soldier::process_MANDATA()
 
     md.SkinType = m_skin->get_type();
     md.fFemale  = m_skin->get_fFemale();
+    // There are only pictures of four different faces
+    if ((md.SkinType == S_XCOM_0 || md.SkinType == S_XCOM_1) && md.Appearance > 3)
+        md.Appearance = 0;
 
     ud.MaxFA = md.Firing;
     ud.MaxTA = md.Throwing;
@@ -313,26 +317,47 @@ void Soldier::process_MANDATA()
     ud.CurUnder = ud.MaxUnder;
 }
 
-void Soldier::process_ITEMDATA()
+/**
+ * Create all items of the soldier
+ *
+ * @return false if there is an error in the list of items
+ */
+bool Soldier::process_ITEMDATA()
 {
     destroy_all_items();
 
     Item * it = NULL;
     for (int i = 0; i < id.num; i++) {
-        if (id.place[i] == 0xFF) //clip
-        {
-            ASSERT(it != NULL);
-            Item *clip = new Item(intel_uint32(id.item_type[i]));
-            int v = it->loadclip(clip);
-            ASSERT(v);
-        } else {
-            Place *pp = place(id.place[i]);
-            ASSERT(pp != NULL);
-            it = new Item(intel_uint32(id.item_type[i]));
-            int v = pp->put(it, id.x[i], id.y[i]);
-            ASSERT(v);
+        if (i >= MAN_ITEMS_LIMIT) return false;
+
+        uint32 type = intel_uint32(id.item_type[i]);
+        if (Item::obdata_name(type).empty()) return false;
+
+        Item *new_item = new Item(type);
+        bool ok;
+        if (id.place[i] == 0xFF) { //clip
+            ok = it != NULL && !it->haveclip() && it->loadclip(new_item);
+        }
+        else {
+            it = new_item;
+            ok = id.place[i] < NUMBER_OF_PLACES && place(id.place[i])->put(it, id.x[i], id.y[i]);
+        }
+        if (!ok) {
+            delete new_item;
+            return false;
         }
     }
+    return true;
+}
+
+/**
+ * Check the list of items that another player has sent
+ */
+bool Soldier::valid_ITEMDATA(const ITEMDATA &items)
+{
+    Soldier man(NULL, 0);
+    man.id = items;
+    return man.process_ITEMDATA();
 }
 
 void Soldier::build_ITEMDATA()
@@ -1765,8 +1790,10 @@ void Soldier::panic(int action)
     }*/
     
     panicking = true;
-    m_place[P_ARM_LEFT]->dropall(z, x, y);
-    m_place[P_ARM_RIGHT]->dropall(z, x, y);
+    if (is_active()) {
+        m_place[P_ARM_LEFT]->dropall(z, x, y);
+        m_place[P_ARM_RIGHT]->dropall(z, x, y);
+    }
 
     change_morale(20);
     
@@ -2031,10 +2058,8 @@ int Soldier::prime_grenade(int iplace, int delay_time, int req_time)
 {
     ASSERT((iplace == P_ARM_RIGHT) || (iplace == P_ARM_LEFT));
 
-    if (havetime(req_time) == OK) {
-        Item * it = item(iplace);
-        ASSERT(it != NULL);
-
+    Item * it = item(iplace);
+    if (it != NULL && havetime(req_time) == OK) {
         elist->add(this, it, delay_time);
 
         spend_time(req_time);

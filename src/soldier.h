@@ -185,7 +185,7 @@ private:
 
 //! Information for pathfinding. It does not need to be saved and can be built
 //! by calling wayto function. If waylen != 0 this soldier is currently moving
-    char way[100];
+    char way[MAX_WAY_LENGTH];
     int curway, waylen;
 
     bool panicking;
@@ -229,7 +229,8 @@ public:
 
     void process_MANDATA();
     void show_MANDATA(int gx, int gy, int gcol);
-    void process_ITEMDATA();
+    bool process_ITEMDATA();
+    static bool valid_ITEMDATA(const ITEMDATA &items);
     void build_ITEMDATA();
     void build_items_stats(char *buf, int &len);
 

@@ -62,10 +62,13 @@ private:
     Connect *connect;
 
     Soldier *findman(int NID);
+    Soldier *find_active_man(int NID);
+    bool is_turn_of_sender();
+    bool is_expected(int cmd_id);
+    void leave_planner(const std::string &reason);
 
     int recv_notice();
     int recv_quit();
-    int recv_restart();
     int recv_endturn();
     int recv_open_door();
     int recv_change_pose();
@@ -126,7 +129,7 @@ public:
     void check();
     bool connection_lost();
     void log(const char *fmt, ...);
-    void error(char *str);
+    int error(const char *str);
 
     void send_message(const std::string &msg);
 
@@ -135,7 +138,6 @@ public:
 
     void send_notice();
     void send_quit();
-    void send_restart();
     void send_endturn(int crc, const std::string &data);
 
     void send_open_door(int NID);
