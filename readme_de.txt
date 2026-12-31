@@ -150,6 +150,9 @@ einfach dessen Namen anklicken, der Name wird dann gelb.
 Durch anklicken eines grünen Namens kann man eine Herausforderung annehmen,
 und damit ein Spiel starten.  Dies führt zunächst zum Missions-Planer.
 
+Geht die Verbindung während eines Spiels verloren, kann man es nach erneuter
+Anmeldung mit F3 fortsetzen. Der Gegner kann so lange im Spiel bleiben.
+
 
 ===============
 Mission Planner - Missions-Planer

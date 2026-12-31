@@ -571,6 +571,10 @@ static void split_address(const std::string &address, int default_port, std::str
     }
 }
 
+//! Time in seconds without an answer until the client gives up. It starts again with the
+//! first move that does not arrive, so in the worst case it can take twice as long
+#define SERVER_TIMEOUT 60
+
 /**
  * Connect to a server
  *
@@ -596,9 +600,12 @@ bool ClientServer::connect(
 
     if (proxy.empty()) {
         m_socket = tcp_connect(host, port);
-        if (m_socket == -1)
+        if (m_socket == -1) {
             error_message = "Failed to connect to UFO2000 server: " + tcp_error();
-        return m_socket != -1;
+            return false;
+        }
+        tcp_set_timeout(m_socket, SERVER_TIMEOUT);
+        return true;
     }
 
 //  The environment variable usually contains an URL like http://proxy.example.com:3128/
@@ -614,6 +621,7 @@ bool ClientServer::connect(
         error_message = "Failed to connect to HTTP proxy: " + tcp_error();
         return false;
     }
+    tcp_set_timeout(m_socket, SERVER_TIMEOUT);
     char port_str[16];
     sprintf(port_str, ":%d", port);
     return open_http_tunnel(host + port_str, http_proxy_login, error_message);
@@ -720,8 +728,11 @@ int ClientServer::recv_packet(unsigned int &id, std::string &packet)
 
 //  Everything that arrived before the connection was lost is still processed
     int result = stream_to_packet(m_stream, id, packet);
-    if (result == 0 && !connected) return -1;
-    if (result < 0) return result;
+    if (result == 0 && !connected) result = -1;
+    if (result < 0) {
+        m_connection_lost = true;
+        return -1;
+    }
 
     if (result && (id == SRV_KEEP_ALIVE)) {
         // send the same packet back to the server to confirm that 

@@ -122,6 +122,9 @@ int Connect::do_version_check()
                     result = false;
                 DONE = 1;
             }
+        } else if (net->connection_lost()) {
+            result = false;
+            DONE = 1;
         } else if (keypressed()) {
             int scancode;
             ureadkey(&scancode);
@@ -247,6 +250,7 @@ int Connect::do_planner(int F10ALLOWED, int map_change_allowed)
         // Wait until a complete list of remote terrains is received
         while ((g_net_allowed_terrains.find("") == g_net_allowed_terrains.end()) && (!REMOTE_LEFT)) {
             net->check();
+            if (net->connection_lost()) REMOTE_LEFT = 1;
             rest(1);
 			
 			process_keyswitch();
@@ -347,6 +351,10 @@ int Connect::do_planner(int F10ALLOWED, int map_change_allowed)
         g_console->redraw(screen, 0, SCREEN2H);
 
         net->check();
+        if (net->connection_lost()) {
+            net->SEND = 0;
+            break;
+        }
         if (mapdata.load_game == 77) { //new    mapdata
             //g_console->printf("suggested map: %s\n",
             //  terrain_set->get_terrain_name(mapdata.terrain).c_str());
