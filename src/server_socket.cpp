@@ -131,6 +131,14 @@ int tcp_listen(int port)
     address.sin_port = htons((unsigned short)port);
 
     int listen_socket = (int)socket(AF_INET, SOCK_STREAM, 0);
+#ifndef WIN32
+//  Otherwise, a new server could not open the port for one minute after the old one has
+//  closed its connections. Windows does not have this problem, and this option would
+//  allow other programs to use the same port there
+    int enable = 1;
+    if (listen_socket != -1)
+        setsockopt(listen_socket, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable));
+#endif
     if (listen_socket != -1 &&
             bind(listen_socket, (struct sockaddr *)&address, sizeof(address)) == 0 &&
             listen(listen_socket, SOMAXCONN) == 0 &&

@@ -355,14 +355,19 @@ int main(int argc, char *argv[])
 #ifndef WIN32
     if (g_srv_daemonize)
         daemonize();
-    write_pid_file();
 #endif
 
     int serversock = tcp_listen(g_srv_tcp_port);
     if (serversock == -1) {
         server_log("Can not open port %lu: %s\n", g_srv_tcp_port, tcp_error().c_str());
+        fprintf(stderr, "Can not open port %lu: %s\n", g_srv_tcp_port, tcp_error().c_str());
         exit(1);
     }
+
+#ifndef WIN32
+//  Not earlier, because it may belong to another server that already uses the port
+    write_pid_file();
+#endif
 
     set_signal_handlers();
     prepare_db();
