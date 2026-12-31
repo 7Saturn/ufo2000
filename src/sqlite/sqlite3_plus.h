@@ -48,6 +48,7 @@ namespace sqlite3 {
 
         void open(const char *db, int busy_timeout = 0);
         void close();
+        void setbusytimeout(int ms);
 
         __int64 insertid() const;
 

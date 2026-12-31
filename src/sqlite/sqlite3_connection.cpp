@@ -58,6 +58,11 @@ namespace sqlite3 {
         }
     }
 
+    void connection::setbusytimeout(int ms) {
+        if(this->db==NULL) throw runtime_error("setbusytimeout: connection is closed");
+        _sqlite3_busy_timeout(this->db, ms);
+    }
+
     __int64 connection::insertid() const {
         if(this->db==NULL) throw runtime_error("insertid: connection is closed");
         return _sqlite3_last_insert_rowid(this->db);

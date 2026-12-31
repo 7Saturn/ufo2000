@@ -188,28 +188,26 @@ static void unexpected_signal(int s)
     exit(1);
 }
 
-/** signal handler for SIGTERM and SIGINT : attempt to exit cleanly.
-We probably should try to send abort packets to current clients.
-At the very least we remove the pid file to signal that we
-exited cleanly  (not crashed, that is)
-*/
+#endif
+
+/** signal handler for SIGTERM and SIGINT: ServerDispatch::Run() ends after the current
+ * round, and then main() saves the changes in the database and exits cleanly
+ */
 static void clean_shutdown(int s)
 {
-    server_log("Got signal %d, shutting down.\n", s);
-	remove_pid_file();
-    exit(0);
+    g_server_shutdown_flag = s;
 }
 
 static void set_signal_handlers()
 {
+#ifndef WIN32
     signal(SIGHUP, reload_config);
-    signal(SIGTERM, clean_shutdown);
-    signal(SIGINT, clean_shutdown);
     signal(SIGPIPE, SIG_IGN);
     signal(SIGALRM, unexpected_signal);
-}
-
 #endif
+    signal(SIGTERM, clean_shutdown);
+    signal(SIGINT, clean_shutdown);
+}
 
 /** test if we can read and write a file with stdio functions */
 static bool test_file_rw(const std::string *pn, std::string *err)
@@ -366,14 +364,14 @@ int main(int argc, char *argv[])
         exit(1);
     }
 
-#ifndef WIN32
     set_signal_handlers();
-#endif
     prepare_db();
 
 	ServerDispatch *server = new ServerDispatch();
     server_log("server started\n");
 	server->Run(serversock);
+    server_log("Got signal %d, shutting down.\n", g_server_shutdown_flag);
+    commit_changes(DB_BUSY_TIMEOUT);
 	delete server;
 
 #ifndef WIN32
