@@ -32,10 +32,14 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include <vector>
 #include <map>
 
-#ifndef WIN32
+#ifdef WIN32
+#include <windows.h>
+#define usleep(t) Sleep((t + 999) / 1000)
+#else
 #include <unistd.h>
 #endif
 
+#include "server.h"
 #include "server_config.h"
 
 #ifndef SERVER_LOG_FILENAME
@@ -263,32 +267,101 @@ int g_server_reload_config_flag = 0;
 volatile int g_server_shutdown_flag = 0;
 
 /**
+ * Write an error to the log file. If the database does not work, almost every packet causes
+ * the same error again, so it is only logged once per minute (others once per second).
+ */
+void log_exception(const char *file, int line, const char *text)
+{
+    static double last_time = 0;
+    static std::string last_text;
+    static int skipped = 0;
+
+    if (!next_period(last_time, last_text == text ? 60000 : 1000)) {
+        skipped++;
+        return;
+    }
+    last_text = text;
+
+    if (skipped > 0) server_log("%d errors have not been logged\n", skipped);
+    skipped = 0;
+    server_log("Exception Occured at %s:%d - %s\n", file, line, text);
+}
+
+/**
+ * SQLite calls this function if another program is using the database. Most of the time,
+ * it is available again a moment later. But everybody has to wait together with the
+ * server, so it does not wait longer than one second within ten seconds.
+ *
+ * @return  0 if SQLite should not try it again, but report an error
+ */
+static int wait_for_database(void *, int)
+{
+    static double period_start = 0;
+    static int waiting_time = 0;
+
+    if (next_period(period_start, 10000)) waiting_time = 0;
+    if (waiting_time >= 1000) return 0;
+
+    waiting_time += 10;
+    usleep(10000);
+    return 1;
+}
+
+/**
+ * From now on, collect all changes in the database until the next call of commit_changes()
+ */
+void begin_changes()
+{
+    db_conn.setbusyhandler(wait_for_database);
+    try {
+        db_conn.executenonquery("begin transaction;");
+    }
+    catch(std::exception &ex) {
+        LOG_EXCEPTION(ex.what());
+    }
+}
+
+/**
  * Save all changes in the database. This takes some time, so the server does not do it
  * after every single change. If it crashes, everything since the last call is lost.
  *
  * @param busy_timeout  time in milliseconds to wait if another program is using the
  *                      database. If this is not enough, the next call tries it again
  */
-void commit_changes(int busy_timeout)
+CommitResult commit_changes(int busy_timeout)
 {
     static bool failed = false;
+    static int saved_changes = 0;
+    CommitResult result = CHANGES_SAVED;
+
+    // SQLite has already cancelled the transaction because of an error. The reason is in
+    // the log file
+    if (!db_conn.intransaction()) {
+        begin_changes();
+        return CHANGES_LOST;
+    }
 
     db_conn.setbusytimeout(busy_timeout);
     try {
         db_conn.executenonquery("commit;");
-        if (failed) server_log("The changes in the database have been saved now\n");
-        failed = false;
+        // This does not mean anything if there was nothing to save
+        if (failed && db_conn.totalchanges() != saved_changes) {
+            server_log("The changes in the database can be saved again\n");
+            failed = false;
+        }
+        saved_changes = db_conn.totalchanges();
     }
     catch(std::exception &ex) {
         if (!failed) server_log("Can not save the changes in the database: %s\n", ex.what());
         failed = true;
+        result = db_conn.intransaction() ? CHANGES_PENDING : CHANGES_LOST;
     }
-    db_conn.setbusytimeout(DB_BUSY_TIMEOUT);
 
-    try {
-        db_conn.executenonquery("begin transaction;");
+    if (result == CHANGES_PENDING) {
+        db_conn.setbusyhandler(wait_for_database);
     }
-    catch(std::exception &) {
-        // The changes could not be saved, so the old transaction is still active
+    else {
+        begin_changes();
     }
+    return result;
 }

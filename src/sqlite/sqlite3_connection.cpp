@@ -63,6 +63,21 @@ namespace sqlite3 {
         _sqlite3_busy_timeout(this->db, ms);
     }
 
+    void connection::setbusyhandler(int (*handler)(void *arg, int count)) {
+        if(this->db==NULL) throw runtime_error("setbusyhandler: connection is closed");
+        _sqlite3_busy_handler(this->db, handler, NULL);
+    }
+
+    bool connection::intransaction() const {
+        if(this->db==NULL) throw runtime_error("intransaction: connection is closed");
+        return _sqlite3_get_autocommit(this->db)==0;
+    }
+
+    int connection::totalchanges() const {
+        if(this->db==NULL) throw runtime_error("totalchanges: connection is closed");
+        return _sqlite3_total_changes(this->db);
+    }
+
     __int64 connection::insertid() const {
         if(this->db==NULL) throw runtime_error("insertid: connection is closed");
         return _sqlite3_last_insert_rowid(this->db);

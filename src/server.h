@@ -75,6 +75,8 @@ inline double get_time_diff(double x, double y)
     return y - x;
 }
 
+bool next_period(double &start, double length);
+
 class ServerDispatch;
 
 /**
@@ -167,6 +169,8 @@ public:
 //  A function that is called when a new client wants to connect
     virtual ServerClient *CreateServerClient(int socket);
     virtual void MakeHtmlReport(std::string &html_body);
+//  Save everything permanently, see commit_changes()
+    virtual void SaveChanges(int busy_timeout);
 };
 
 #endif

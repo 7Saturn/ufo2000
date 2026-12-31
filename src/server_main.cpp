@@ -331,11 +331,10 @@ void prepare_db()
             db_conn.executenonquery(update_db[i]);
         }
         catch(std::exception &ex) {
-            server_log("Error executing '%s'\n", update_db[i]);
-            LOG_EXCEPTION(ex.what());
+            server_log("Error executing '%s': %s\n", update_db[i], ex.what());
         }
     }
-    db_conn.executenonquery("begin transaction;");
+    begin_changes();
 }
 
 int main(int argc, char *argv[])
@@ -376,7 +375,7 @@ int main(int argc, char *argv[])
     server_log("server started\n");
 	server->Run(serversock);
     server_log("Got signal %d, shutting down.\n", g_server_shutdown_flag);
-    commit_changes(DB_BUSY_TIMEOUT);
+    server->SaveChanges(DB_BUSY_TIMEOUT);
 	delete server;
 
 #ifndef WIN32

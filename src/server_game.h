@@ -22,7 +22,9 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #ifndef SERVER_GAME_H
 #define SERVER_GAME_H
 
+#include <deque>
 #include "server_protocol.h"
+#include "server_config.h"
 
 #ifdef ENABLE_UFO2K_SERVER
 
@@ -40,15 +42,46 @@ public:
     //! The user is getting offline, if his opponent is offline, the game
     //! object can be deleted till a next user activation.
     static void DeactivatePlayer(ServerClientUfo* player);
+    //! Write everything to the database and save it permanently, see commit_changes()
+    static void SaveChanges(int busy_timeout);
     //! Packet from user
     void PacketToServer(ServerClientUfo* sender, int packet_type,const std::string &packet);
+
+    //! Packet of a match
+    struct Packet {
+        long int    id;         //!< the packets of each match are numbered starting from 1
+        int         sender;     //!< position of the player who has sent it
+        bool        delivered;  //!< the other player has received it immediately
+        int         type;
+        std::string data;
+        long int    session_id;
+    };
+    //! Get the next packet of a match that is not in the database yet. Returns NULL if there
+    //! is none
+    static const Packet *GetUnsavedPacket(long int game_id, long int previous_id);
+
     long int game_id;
 private:
+    //! All packets that are not saved permanently yet. Some of them are already written to
+    //! the database, but SQLite can still cancel this if there is an error
+    std::deque<Packet> m_packets;
+    std::deque<Packet>::size_type m_written;    //!< number of written packets
+    std::string::size_type m_packets_size;      //!< memory in bytes
+    long int m_last_packet;                     //!< number of the last packet
+
     //! Pointers to clients, NULL if a client is not active
     ServerClientUfo *players[2];
     static std::map<long int, Server_Game_UFO *> active_games;
-    int PacketToClient(ServerClientUfo* recipient, int packet_type, const std::string &packet);
-	Server_Game_UFO(long int _game_id) : game_id(_game_id) {
+
+    static CommitResult Commit(int busy_timeout);
+    static void CheckTransaction();
+    void WritePackets();
+    void WriteDetails(const Packet &packet);
+    void ForgetWrittenPackets();
+
+    Server_Game_UFO(long int _game_id, long int last_packet)
+        : game_id(_game_id), m_written(0), m_packets_size(0), m_last_packet(last_packet)
+    {
         players[0] = NULL;
         players[1] = NULL;
     }

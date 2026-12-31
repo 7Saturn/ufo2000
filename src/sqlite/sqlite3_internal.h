@@ -48,6 +48,8 @@ int _sqlite3_open(const char *filename, void **db);
 int _sqlite3_close(void *db);
 
 int _sqlite3_busy_timeout(void *db, int ms);
+int _sqlite3_busy_handler(void *db, int (*handler)(void *, int), void *arg);
+int _sqlite3_get_autocommit(void *db);
 
 int _sqlite3_prepare(void *db, const char *sql, void **vm);
 int _sqlite3_step(void *vm);
@@ -72,6 +74,7 @@ int _sqlite3_bind_text(void *vm, int index, const char *data, int datalen);
 
 __int64 _sqlite3_last_insert_rowid(void *db);
 int _sqlite3_changes(void *db);
+int _sqlite3_total_changes(void *db);
 
 char *_sqlite3_vmprintf(const char *fmt, va_list val);
 void _sqlite3_free(char *str);

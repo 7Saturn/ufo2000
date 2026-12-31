@@ -27,7 +27,8 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #ifdef ENABLE_UFO2K_SERVER
 
 #define DB_FILENAME "ufo2000.db"
-//! Time in milliseconds to wait if another program is using the database
+//! Time in milliseconds to wait if another program is using the database when the
+//! server starts or stops. As long as it is running, it does not wait that long
 #define DB_BUSY_TIMEOUT (60 * 1000)
 
 extern int g_server_reload_config_flag;
@@ -45,7 +46,16 @@ extern unsigned long g_srv_keep_log_time;
 extern unsigned long g_srv_daemonize;
 extern sqlite3::connection db_conn;
 
-void commit_changes(int busy_timeout);
+//! Result of commit_changes()
+enum CommitResult {
+    CHANGES_SAVED,
+    CHANGES_PENDING,    //!< another program is using the database, they will be saved later
+    CHANGES_LOST        //!< there was an error, so everything since the last time is gone
+};
+
+void begin_changes();
+CommitResult commit_changes(int busy_timeout);
+void log_exception(const char *file, int line, const char *text);
 
 #endif
 
@@ -55,6 +65,6 @@ bool split_with_colon(const std::string &str, std::string &login, std::string &p
 bool validate_ip(const std::string &ip);
 void server_log(const char *fmt, ...);
 
-#define LOG_EXCEPTION(x) server_log("Exception Occured at %s:%d - %s\n", __FILE__, __LINE__, x)
+#define LOG_EXCEPTION(x) log_exception(__FILE__, __LINE__, x)
 
 #endif

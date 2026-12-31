@@ -96,7 +96,7 @@ public:
     ServerClientUfo(ServerDispatch *d, int s)
         : ServerClient(d, s), m_busy(false), m_login_delayed(false),
           m_invalid_packet(false), m_lobby_traffic(0), m_lobby_traffic_time(0),
-          game(NULL) { }
+          game(NULL), session_id(0), debug_game_id(0), position(0) { }
     virtual ~ServerClientUfo();
     bool recv_packet(unsigned int id, const std::string &packet);
     void send_more_data();
