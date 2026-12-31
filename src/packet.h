@@ -90,6 +90,7 @@ public:
 
     void put(const std::string &str);
     int get(std::string &str);
+    bool empty() const { return bq.empty(); }
 };
 
 #endif

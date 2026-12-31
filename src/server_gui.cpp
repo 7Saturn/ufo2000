@@ -465,9 +465,15 @@ int connect_internet_server()
     {
         unsigned int id;
         std::string packet;
+        // If this is already known here, it was noticed during the match that has just ended
+        bool match_interrupted = server->connection_lost();
         int res = server->recv_packet(id, packet);
         if (res == -1) {
-            alert(" ", _("  Connection lost  "), " ", _("    OK    "), NULL, 1, 0);
+            if (match_interrupted)
+                alert(_("  Connection lost  "), " ", _("Log in again and press F3 to continue the match."),
+                    _("    OK    "), NULL, 1, 0);
+            else
+                alert(" ", _("  Connection lost  "), " ", _("    OK    "), NULL, 1, 0);
             battle_report( "# %s\n", _("  Connection lost  ") );
             // Todo: Trim blanks
             return -1;
@@ -584,6 +590,9 @@ int connect_internet_server()
                         gameloop();
                         closegame();
                     }
+                    // Perhaps the connection was lost before all moves have arrived
+                    g_game_receiving = 0;
+                    g_fast_forward = 0;
 
                     users->remove_all_users();
                     users->update_user_info(g_server_login, USER_STATUS_SELF);

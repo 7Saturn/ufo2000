@@ -246,6 +246,17 @@ int Net::recv(std::string &pkt)
     return 0;
 }
 
+/**
+ * Check if the connection to the server is lost. The last moves of the opponent are
+ * still shown before, but not the old moves of a match that is just being continued,
+ * because all of them are sent again after the next login.
+ */
+bool Net::connection_lost()
+{
+    return is_network_game() && m_internet_server->connection_lost()
+        && (queue->empty() || g_game_receiving);
+}
+
 extern int build_crc();
 
 /**

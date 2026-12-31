@@ -329,6 +329,7 @@ void restartgame()
     //sel_man = NULL;
     sel_man = platoon_local->captain();
     if (sel_man != NULL) g_map->center(sel_man);
+    inventory->reset();
     DONE = 0; TARGET = 0; turn = 0;
 }
 
@@ -2291,6 +2292,10 @@ void gameloop()
 
         if (win || loss) break;
 
+        // The player can continue the match after logging in again. The message
+        // about this is shown by connect_internet_server()
+        if (net->connection_lost() && nomoves()) break;
+
         if (NOTICE) {
             if (NOTICEdemon) {
                 net->send_notice();
@@ -2714,14 +2719,14 @@ void gameloop()
 
     GAMELOOP = 0;
 
+    // Closes replay file
+    if (net->gametype != GAME_TYPE_REPLAY) {
+        delete net->m_oreplay_file;
+        net->m_oreplay_file = NULL;
+    }
+
     if (win || loss)
     {
-        // Closes replay file
-        if (net->gametype != GAME_TYPE_REPLAY) {
-            delete net->m_oreplay_file;
-            net->m_oreplay_file = NULL;
-        };
-
         if (net->gametype != GAME_TYPE_REPLAY && askmenu(_("Save replay?"))) {
             bool select_canceled = false;
 

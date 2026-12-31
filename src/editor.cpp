@@ -305,6 +305,7 @@ void Editor::show()
     while (!DONE) {
 
         net->check();
+        if (net->connection_lost()) break; // The mission-planner will notice it, too
 
         rest(1); // Don't eat all CPU resources
 

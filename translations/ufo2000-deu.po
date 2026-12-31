@@ -1318,6 +1318,10 @@ msgstr "als"
 msgid "  Connection lost  "
 msgstr " Verbindung ging verloren "
 
+#: src/server_gui.cpp:473
+msgid "Log in again and press F3 to continue the match."
+msgstr "Neu einloggen und F3 drücken, um das Spiel fortzusetzen."
+
 #: src/server_gui.cpp:525
 #, c-format
 msgid "%s is back from a game"

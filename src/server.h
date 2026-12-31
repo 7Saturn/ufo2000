@@ -42,6 +42,7 @@ class ClientServer
     std::string m_stream;
     std::string m_stream_out;
     int         m_socket;
+    bool        m_connection_lost;
 
     bool open_http_tunnel(
         const std::string &host,
@@ -49,7 +50,7 @@ class ClientServer
         std::string &error_message);
     bool read_from_socket();
 public:
-    ClientServer() : m_socket(-1) { }
+    ClientServer() : m_socket(-1), m_connection_lost(false) { }
     virtual ~ClientServer();
     bool connect(
         const std::string &host,
@@ -62,6 +63,8 @@ public:
     bool flush_sent_packets();
     int recv_packet(unsigned int &id, std::string &packet);
     int wait_packet(unsigned int &id, std::string &buffer);
+    //! True as soon as recv_packet() has reported that the connection is lost
+    bool connection_lost() const { return m_connection_lost; }
 };
 
 #ifdef ENABLE_UFO2K_SERVER

@@ -101,6 +101,9 @@ If someone's name is green, that means he has challenged you. After
 clicking on his name, the game will start and the chat console will be 
 replaced by the mission planner screen.
 
+If the connection is lost during a match, just log in again and press F3 to
+continue it. In the meantime, your opponent can stay in the match.
+
 ===============
 Mission Planner
 ===============

@@ -53,6 +53,8 @@ public:
 	void execute();
 	void close();
 	void backput();
+	//! Forget the selected item, because it belongs to the previous match
+	void reset() { sel_item = NULL; }
     Item* get_sel_item() {return sel_item;}
 };
 

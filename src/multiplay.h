@@ -124,6 +124,7 @@ public:
     int init();
     void close();
     void check();
+    bool connection_lost();
     void log(const char *fmt, ...);
     void error(char *str);
 
