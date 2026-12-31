@@ -237,6 +237,123 @@ void ServerClientUfo::logout()
     }
 }
 
+//! Number of bytes that a user can send in the lobby at once. After some time without a
+//! message, the user can do this again, because the counter decreases by 1000 per second
+#define LOBBY_TRAFFIC_LIMIT 5000
+//! This is added to the size of each packet, because many short ones are a problem, too
+#define LOBBY_PACKET_COST 500
+
+/**
+ * Everybody else has to receive the messages from the lobby, so a user can only send a
+ * limited amount of them. Nobody can type that fast.
+ *
+ * @param size  size of the packet
+ * @return      false if this is too much
+ */
+bool ServerClientUfo::check_lobby_traffic(int size)
+{
+    double now = get_time();
+    double elapsed = get_time_diff(m_lobby_traffic_time, now);
+    m_lobby_traffic_time = now;
+
+//  It is negative if somebody has set the clock back
+    if (elapsed > 0) m_lobby_traffic -= elapsed;
+    if (m_lobby_traffic < 0) m_lobby_traffic = 0;
+
+    if (m_lobby_traffic + LOBBY_PACKET_COST + size > LOBBY_TRAFFIC_LIMIT) return false;
+    m_lobby_traffic += LOBBY_PACKET_COST + size;
+    return true;
+}
+
+/**
+ * Check if a client has just asked for the same match, for example because the user has
+ * pressed the key twice. The client can not handle it if the match starts from the
+ * beginning again.
+ */
+bool ServerClientUfo::is_repeated_request(long int game_id, bool watch_only)
+{
+    if (m_stored_match.game_id != game_id || m_stored_match.watch_only != watch_only) return false;
+
+    double elapsed = get_time_diff(m_stored_match.request_time, get_time());
+    if (m_stored_match.complete && (elapsed < 0 || elapsed > 3000)) return false;
+
+    send_packet_back(SRV_MESSAGE, "server: The match is already on its way, please wait a moment");
+    return true;
+}
+
+/**
+ * Prepare to send a match from the database, send_more_data() does the rest
+ *
+ * @param watch_only   the user does not continue the match, but only watches it
+ * @param seen_packet  the user has already seen everything up to this packet
+ */
+void ServerClientUfo::start_sending_match(long int game_id, bool watch_only, long int seen_packet)
+{
+    m_stored_match.game_id = game_id;
+    m_stored_match.watch_only = watch_only;
+    m_stored_match.complete = false;
+    m_stored_match.started = false;
+    m_stored_match.last_packet = 0;
+    m_stored_match.seen_packet = seen_packet;
+    m_stored_match.request_time = get_time();
+}
+
+//! Maximum number of packets from the database that are read for one client in one round
+#define STORED_PACKETS_PER_ROUND_LIMIT 1000
+
+/**
+ * Send the next packets of a stored match. A long match has several megabytes, so it is
+ * sent in portions. The rest stays in the database until the client is ready to receive it.
+ */
+void ServerClientUfo::send_more_data()
+{
+    StoredMatch &match = m_stored_match;
+    std::string::size_type size = m_stream_out.size();
+    if (match.complete || m_error || size >= PACKET_SIZE_LIMIT) return;
+
+//  The server adds some packets in the name of the other player
+    char packet_header[100];
+    sprintf(packet_header, "_Xcom_%d_99999_", match.watch_only ? 2 : 3 - position);
+
+    try {
+        sqlite3::reader reader = db_conn.executereader("select command, packet_type, id "
+            "from ufo2000_game_packets where game=%ld and id>%ld order by id;",
+            match.game_id, match.last_packet);
+
+        for (int i = 0; i < STORED_PACKETS_PER_ROUND_LIMIT && size < PACKET_SIZE_LIMIT; i++) {
+            if (!reader.read()) {
+                match.complete = true;
+                break;
+            }
+            match.last_packet = reader.getint32(2);
+            if (reader.getint32(1) != SRV_GAME_PACKET) continue;
+
+            std::string packet = reader.getstring(0);
+            bool is_start = (packet == "START");
+            if (!is_start || !match.started) {
+                send_packet_back(SRV_GAME_PACKET, packet);
+                size += packet.size();
+            }
+            if (is_start) match.started = true;
+
+        //  After this packet, the client shows the user what happens
+            if (match.watch_only ? is_start : match.last_packet == match.seen_packet)
+                send_packet_back(SRV_GAME_PACKET, std::string(packet_header) + "VSRC_");
+        }
+        reader.close();
+    }
+    catch(std::exception &ex) {
+        LOG_EXCEPTION(ex.what());
+    //  The user can log in again and try it once more
+        m_error = true;
+        return;
+    }
+
+//  The client has everything now, so the match goes on
+    if (match.complete && !match.watch_only)
+        send_packet_back(SRV_GAME_PACKET, std::string(packet_header) + "RSTP_");
+}
+
 bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet)
 {
     std::string packet = raw_packet;
@@ -265,6 +382,13 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
         if (!m_invalid_packet)
             server_log("invalid packets from '%s' in match %ld\n", m_name.c_str(), game->game_id);
         m_invalid_packet = true;
+        return true;
+    }
+
+    if (m_name != "" && (id == SRV_MESSAGE || id == SRV_CHALLENGE || id == SRV_ENDGAME ||
+            id == SRV_GAME_REPLAY_REQUEST || id == SRV_GAME_CONTINUE_REQUEST) &&
+            !check_lobby_traffic(packet.size())) {
+        send_packet_back(SRV_MESSAGE, "server: That was too fast, please wait a moment and try it again");
         return true;
     }
 
@@ -538,56 +662,24 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
             break;
         }
         case SRV_GAME_REPLAY_REQUEST: {
+            long int game_id = atol(packet.c_str());
+            if (is_repeated_request(game_id, true)) break;
+
+            debug_game_id = game_id;
             send_packet_back(SRV_GAME_RECOVERY_START, "1");
-            try {
-                debug_game_id = atol(packet.c_str());
-                sqlite3::reader reader=db_conn.executereader("select command, packet_type, id from ufo2000_game_packets where game=%ld order by id;", debug_game_id);
-                int game_start_sended = 0;
-                while(reader.read()) {
-                    if(reader.getint32(1) == SRV_GAME_PACKET) {
-                        if(!(reader.getstring(0) == "START" && game_start_sended))
-                            send_packet_back(SRV_GAME_PACKET, reader.getstring(0));
-                        if(reader.getstring(0) == "START") {
-                            game_start_sended = 1;
-                            send_packet_back(SRV_GAME_PACKET, "_Xcom_2_99999_VSRC_");
-                        }
-                    }
-                }
-                reader.close();
-            } catch(std::exception &ex) {
-                LOG_EXCEPTION(ex.what());
-            }
+            start_sending_match(game_id, true, 0);
             break;
         }
         case SRV_GAME_CONTINUE_REQUEST: {
-            int game_id = db_conn.executeint32("select max(game) from ufo2000_game_players where player='%q';", m_name.c_str());
+            long int game_id = db_conn.executeint32("select max(game) from ufo2000_game_players where player='%q';", m_name.c_str());
+            if (is_repeated_request(game_id, false)) break;
+
             debug_game_id = game_id;
-            if(game_id > 0 && Server_Game_UFO::ActivatePlayer(game_id, this)) {
+            if (game_id > 0 && Server_Game_UFO::ActivatePlayer(game_id, this)) {
                 tcp_set_timeout(m_socket, MATCH_TIMEOUT);
-                int players_position = db_conn.executeint32("select position from ufo2000_game_players where player='%q' and game=%d;", m_name.c_str(), game_id);
-                int last_sended_packet = db_conn.executeint32("select last_sended_packet from ufo2000_game_players where player='%q' and game=%d;", m_name.c_str(), game_id);
-                char pos_str_buffer[100];
-                sprintf(pos_str_buffer, "%d", players_position);
-                send_packet_back(SRV_GAME_RECOVERY_START, pos_str_buffer);
-                sqlite3::reader reader=db_conn.executereader("select command, packet_type, id from ufo2000_game_packets where game=%d order by id;", game_id);
-                int game_start_sended = 0;
-                while(reader.read())
-                    if(reader.getint32(1) == SRV_GAME_PACKET)
-                    {
-                        if(!(reader.getstring(0) == "START" && game_start_sended))
-                            send_packet_back(SRV_GAME_PACKET, reader.getstring(0));
-                        if(reader.getstring(0) == "START")
-                            game_start_sended = 1;
-                        if(reader.getint32(2) == last_sended_packet) {
-                            char start_visible_packet[100];
-                            sprintf(start_visible_packet, "_Xcom_%d_99999_VSRC_", 3 - players_position);
-                            send_packet_back(SRV_GAME_PACKET, start_visible_packet);
-                        }
-                    }
-                reader.close();
-                char stop_packet[100];
-                sprintf(stop_packet, "_Xcom_%d_99999_RSTP_", 3 - players_position);
-                send_packet_back(SRV_GAME_PACKET, stop_packet);
+                long int seen_packet = db_conn.executeint32("select last_sended_packet from ufo2000_game_players where player='%q' and game=%ld;", m_name.c_str(), game_id);
+                send_packet_back(SRV_GAME_RECOVERY_START, position == 1 ? "1" : "2");
+                start_sending_match(game_id, false, seen_packet);
             }
             break;
         }
