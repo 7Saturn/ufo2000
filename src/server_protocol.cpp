@@ -224,8 +224,6 @@ void ServerClientUfo::logout()
             update ufo2000_user_sessions\
             set end=julianday('now') \
             where id=(%d);", session_id);
-            db_conn.executenonquery("commit;");
-            db_conn.executenonquery("begin transaction;");
         } catch(std::exception &ex) {
             LOG_EXCEPTION(ex.what());
         }
@@ -392,8 +390,6 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 values \
                 (%d, '%q', julianday('now'), '%q', '%q', '%q');", session_id, login.c_str(), 
                 packet_properties["realm"].c_str(), packet_properties["system"].c_str(), packet_properties["version"].c_str());
-                db_conn.executenonquery("commit;");
-                db_conn.executenonquery("begin transaction;");
             } catch(std::exception &ex) {
                 LOG_EXCEPTION(ex.what());
             }
@@ -402,9 +398,6 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
 
             db_conn.executenonquery("update ufo2000_users set last_login=julianday('now') where name='%q'", 
                 login.c_str());
-
-            db_conn.executenonquery("commit;");
-            db_conn.executenonquery("begin transaction;");
 
             m_name = login;
             send_packet_back(SRV_OK, "login ok");
@@ -613,8 +606,6 @@ bool ServerClientUfo::add_user(const std::string &login, const std::string &pass
     try {
         db_conn.executenonquery("insert into ufo2000_users(name,password) values('%q','%q');", 
             login.c_str(), ufo2000_get_password_hash(password).c_str());
-        db_conn.executenonquery("commit;");
-        db_conn.executenonquery("begin transaction;");
     }
     catch(std::exception &ex) {
         LOG_EXCEPTION(ex.what());

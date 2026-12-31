@@ -89,22 +89,7 @@ bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
 
     if (active_games.find(game_id) == active_games.end()) {
         active_games[game_id]=new Server_Game_UFO(game_id);
-        try {
-            db_conn.executenonquery("commit;");
-            db_conn.executenonquery("begin transaction;");
-        }
-        catch(std::exception &ex) {
-            LOG_EXCEPTION(ex.what());
-        }
         server_log("Game %d activated.\n", game_id);
-    } else {
-        try {
-            db_conn.executenonquery("commit;");
-            db_conn.executenonquery("begin transaction;");
-        }
-        catch(std::exception &ex) {
-            LOG_EXCEPTION(ex.what());
-        }
     }
     player->position = position;
     player->game=active_games[game_id];
@@ -119,8 +104,6 @@ void Server_Game_UFO::DeactivatePlayer(ServerClientUfo* player)
     {
         active_games.erase(player->game->game_id);
         server_log("Game %d deactivated.\n",player->game->game_id);
-        db_conn.executenonquery("commit;");
-        db_conn.executenonquery("begin transaction;");
         delete player->game;
     }
     player->game = NULL;
@@ -154,8 +137,6 @@ void Server_Game_UFO::PacketToServer(ServerClientUfo* sender, int packet_type, c
             db_conn.executenonquery("update ufo2000_users set elo_score=%f where name='%q';", looser_score + (k * (0 - looser_expected)), looser.c_str());
             db_conn.executenonquery("update ufo2000_users set defeats=defeats+1 where name='%q';", looser.c_str());
             db_conn.executenonquery("update ufo2000_users set victories=victories+1 where name='%q';", winner.c_str());
-            db_conn.executenonquery("commit; ");
-            db_conn.executenonquery("begin transaction;");
         } else if (packet == "result:draw") {
             db_conn.executenonquery("update ufo2000_games set is_finished='Y', result=3 where id=%d;",game_id);
             std::string p = db_conn.executestring("select p.player from ufo2000_games g,ufo2000_game_players p where g.id=%d and g.id=p.game and p.position=%d;", 
@@ -165,13 +146,9 @@ void Server_Game_UFO::PacketToServer(ServerClientUfo* sender, int packet_type, c
 
         if(strstr(packet.c_str(), "UFO2000 REVISION OF YOUR OPPONENT: ")) {
             db_conn.executenonquery("update ufo2000_games set client_version='%q' where id=%d;",packet.c_str()+strlen("UFO2000 REVISION OF YOUR OPPONENT: "), game_id);
-            db_conn.executenonquery("commit; ");
-            db_conn.executenonquery("begin transaction;");
         }
         if(strstr(packet.c_str(), "crc error") || strstr(packet.c_str(), "assert")) {
             db_conn.executenonquery("update ufo2000_games set error='%q' where id=%d;", packet.c_str(), game_id);
-            db_conn.executenonquery("commit; ");
-            db_conn.executenonquery("begin transaction;");
         }
     }
     catch(std::exception &ex) {
@@ -179,12 +156,10 @@ void Server_Game_UFO::PacketToServer(ServerClientUfo* sender, int packet_type, c
     }
     
     try {
-//        db_conn.executenonquery("begin transaction;");
         db_conn.executenonquery("update ufo2000_games set last_received_packed=last_received_packed+1 where id=%d;",game_id);
         long int last_received_packed = db_conn.executeint32("select last_received_packed from ufo2000_games where id=%d;",game_id);
         db_conn.executenonquery("update ufo2000_game_players set last_sended_packet=%d where game=%d and player='%q';",
             last_received_packed, game_id, sender->m_name.c_str());
-        //db_conn.executenonquery("commit;");
 
         sqlite3::command sql_cmd(db_conn, "\
             insert into ufo2000_game_packets\

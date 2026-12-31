@@ -455,7 +455,10 @@ void ServerDispatch::Run(int sock)
     m_last_rejection_time  = 0;
     m_new_connections_time = 0;
 
-    while (1) {
+    double save_time     = get_time();
+    double save_interval = 1000;
+
+    while (!g_server_shutdown_flag) {
 
         if (g_server_reload_config_flag) {
             load_config();
@@ -484,6 +487,14 @@ void ServerDispatch::Run(int sock)
 
             if (client->m_http && (!connected || client->m_stream_out.empty()))
                 delete client;
+        }
+
+    //  Save the changes about once per second. If the disk is slow, do it less often (at
+    //  least once per minute), so that the players do not have to wait for it all the time
+        if (next_period(save_time, save_interval)) {
+            commit_changes(0);
+            double duration = get_time_diff(save_time, get_time());
+            save_interval = 1000 + 10 * (duration < 6000 ? duration : 6000);
         }
 
         usleep(50000);

@@ -43,6 +43,8 @@ namespace sqlite3 {
 			case SQLITE_DONE:
 				return false;
 			default:
+				// The actual reason is only known after closing the statement
+				this->close();
 				throw runtime_error(_sqlite3_errmsg(this->con->db));
 		}
 	}

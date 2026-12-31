@@ -27,8 +27,12 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #ifdef ENABLE_UFO2K_SERVER
 
 #define DB_FILENAME "ufo2000.db"
+//! Time in milliseconds to wait if another program is using the database
+#define DB_BUSY_TIMEOUT (60 * 1000)
 
 extern int g_server_reload_config_flag;
+//! Number of the signal that has told the server to stop, otherwise 0
+extern volatile int g_server_shutdown_flag;
 
 extern unsigned long g_srv_tcp_port;
 extern unsigned long g_srv_players_count_limit;
@@ -40,6 +44,8 @@ extern unsigned long g_srv_packet_size_limit;
 extern unsigned long g_srv_keep_log_time;
 extern unsigned long g_srv_daemonize;
 extern sqlite3::connection db_conn;
+
+void commit_changes(int busy_timeout);
 
 #endif
 

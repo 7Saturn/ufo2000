@@ -42,7 +42,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #define SERVER_LOG_FILENAME "ufo2000-srv.log"
 #endif
 
-sqlite3::connection db_conn(DB_FILENAME, 60 * 1000);
+sqlite3::connection db_conn(DB_FILENAME, DB_BUSY_TIMEOUT);
 
 static std::map<std::string, unsigned long *> config_variables;
 
@@ -260,3 +260,35 @@ void server_log(const char *fmt, ...)
 }
 
 int g_server_reload_config_flag = 0;
+volatile int g_server_shutdown_flag = 0;
+
+/**
+ * Save all changes in the database. This takes some time, so the server does not do it
+ * after every single change. If it crashes, everything since the last call is lost.
+ *
+ * @param busy_timeout  time in milliseconds to wait if another program is using the
+ *                      database. If this is not enough, the next call tries it again
+ */
+void commit_changes(int busy_timeout)
+{
+    static bool failed = false;
+
+    db_conn.setbusytimeout(busy_timeout);
+    try {
+        db_conn.executenonquery("commit;");
+        if (failed) server_log("The changes in the database have been saved now\n");
+        failed = false;
+    }
+    catch(std::exception &ex) {
+        if (!failed) server_log("Can not save the changes in the database: %s\n", ex.what());
+        failed = true;
+    }
+    db_conn.setbusytimeout(DB_BUSY_TIMEOUT);
+
+    try {
+        db_conn.executenonquery("begin transaction;");
+    }
+    catch(std::exception &) {
+        // The changes could not be saved, so the old transaction is still active
+    }
+}
