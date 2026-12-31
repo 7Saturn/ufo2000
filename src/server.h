@@ -8,14 +8,10 @@
 #include <string>
 #include <map>
 #include <set>
-#ifdef HAVE_HAWKNL
-#include <nl.h>
-#else
 /* TODO: drop the use of any HawkNL types later */
 typedef int NLsocket;
 typedef unsigned int NLuint;
 typedef signed int NLint;
-#endif
 
 // Maximum number of authenticated users allowed on server
 #define PLAYERS_COUNT_LIMIT g_srv_players_count_limit
@@ -50,7 +46,14 @@ class ClientServer
     std::string m_stream;
     std::string m_stream_out;
     NLsocket    m_socket;
+
+    bool open_http_tunnel(
+        const std::string &host,
+        const std::string &proxy_login,
+        std::string &error_message);
+    bool read_from_socket();
 public:
+    ClientServer() : m_socket(-1) { }
     virtual ~ClientServer();
     bool connect(
         const std::string &host,

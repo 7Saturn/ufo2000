@@ -32,11 +32,6 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #define usleep(t) Sleep((t + 999) / 1000)
 #else
 #include <unistd.h>
-#include <fcntl.h>
-#include <sys/socket.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <errno.h>
 #endif
 
 #include "server.h"
@@ -379,7 +374,13 @@ void ServerDispatch::HandleNewConnections()
     do {
         std::string address;
         NLsocket newsock = tcp_accept(m_socket, address);
-        if (newsock == -1) return;
+        if (newsock == -1) {
+        //  There may be another reason than that nobody wants to connect at the moment
+            static double last_error_time = 0;
+            if (!tcp_error().empty() && next_period(last_error_time, 60000))
+                server_log("can not accept a new connection: %s\n", tcp_error().c_str());
+            return;
+        }
 
         if (!validate_ip(address)) {
             RejectConnection(newsock, address, "address found in blacklist");
@@ -434,6 +435,8 @@ void ServerDispatch::HandleClient(ServerClient *client)
 
 //  Everything that arrived before a disconnect is still processed
     bool disconnected = (readlen == -1);
+    if (disconnected && !tcp_error().empty())
+        server_log("connection lost: %s\n", tcp_error().c_str());
     bool finished = HandleSocket(client->m_socket);
     if (client->m_error || (disconnected && finished && !client->m_http))
         delete client;
@@ -511,23 +514,17 @@ bool ServerClient::send_packet_all(NLuint id, const std::string &packet)
 
 /****************************************************************************/
 
+/**
+ * Send as much of the waiting data as possible right now
+ *
+ * @return  false if the connection is lost
+ */
 static bool stream_to_socket(NLsocket socket, std::string &stream)
 {
-#ifdef HAVE_HAWKNL
-    NLint size_written = nlWrite(socket, stream.data(), stream.size());
-
-    if (size_written == NL_INVALID && nlGetError() != NL_CON_PENDING)
-        return false;
-    if (size_written != NL_INVALID)
-        stream.erase(stream.begin(), stream.begin() + size_written);
-#else
-    ssize_t size_written = send(socket, stream.data(), stream.size(), 0);
-    if (size_written == -1 && errno != EAGAIN && errno != EINTR)
-        return false;
-    if (size_written != -1)
-        stream.erase(stream.begin(), stream.begin() + size_written);
-#endif
-    return true;    
+    int size_written = tcp_write(socket, stream.data(), stream.size());
+    if (size_written == -1) return false;
+    stream.erase(0, size_written);
+    return true;
 }
 
 bool string_to_base64(const char *src, std::string &dst)
@@ -559,144 +556,113 @@ bool string_to_base64(const char *src, std::string &dst)
     return true;
 }
 
+/**
+ * Split an address into the name of the host and the port
+ */
+static void split_address(const std::string &address, int default_port, std::string &host, int &port)
+{
+    std::string port_str;
+    if (split_with_colon(address, host, port_str)) {
+        port = atoi(port_str.c_str());
+    }
+    else {
+        host = address;
+        port = default_port;
+    }
+}
+
+/**
+ * Connect to a server
+ *
+ * @param ufo2000_server    host or host:port
+ * @param http_proxy        host:port of a HTTP proxy, "disabled", or "auto" to use the
+ *                          value of the environment variable http_proxy
+ * @param http_proxy_login  user:password for the HTTP proxy
+ * @param error_message     the reason if it failed
+ */
 bool ClientServer::connect(
     const std::string &ufo2000_server,
     const std::string &http_proxy,
     const std::string &http_proxy_login,
     std::string &error_message)
 {
-#ifdef HAVE_HAWKNL
-    m_socket = NL_INVALID;
-    NLaddress addr;
-
-    std::string host = ufo2000_server;
-    if (host.find(':') == std::string::npos) host.append(":2000");
+    std::string host;
+    int port;
+    split_address(ufo2000_server, 2000, host, port);
 
     std::string proxy = http_proxy;
     if (proxy == "disabled") proxy = "";
     if (proxy == "auto") proxy = getenv("http_proxy") ? getenv("http_proxy") : "";
 
-    if (!proxy.empty()) {
-        error_message = "Failed to connect HTTP proxy";
-        if (nlGetAddrFromName(proxy.c_str(), &addr) != NL_TRUE)
-            return false;
-    } else {
-        error_message = "Failed to connect UFO2000 server";
-        if (nlGetAddrFromName(host.c_str(), &addr) != NL_TRUE)
-            return false;
+    if (proxy.empty()) {
+        m_socket = tcp_connect(host, port);
+        if (m_socket == -1)
+            error_message = "Failed to connect to UFO2000 server: " + tcp_error();
+        return m_socket != -1;
     }
 
-    m_socket = nlOpen(0, NL_RELIABLE);
-    if (m_socket == NL_INVALID) return false;
+//  The environment variable usually contains an URL like http://proxy.example.com:3128/
+    if (proxy.compare(0, 7, "http://") == 0) proxy.erase(0, 7);
+    proxy = proxy.substr(0, proxy.find('/'));
 
-    if (nlConnect(m_socket, &addr) == NL_FALSE) return false;
+    std::string proxy_host;
+    int proxy_port;
+    split_address(proxy, 80, proxy_host, proxy_port);
 
-    if (!proxy.empty()) {
-        int retry;
-        char tmp[512];
-
-        if (http_proxy_login.empty()) {
-            sprintf(tmp, 
-                "CONNECT %s HTTP/1.1\r\n\r\n", 
-                host.c_str());
-        } else {
-            std::string login_base64;
-            string_to_base64(http_proxy_login.c_str(), login_base64);
-            sprintf(tmp, 
-                "CONNECT %s HTTP/1.1\r\n"
-                "Proxy-Authorization: Basic %s\r\n\r\n",
-                host.c_str(),
-                login_base64.c_str());
-        }
-
-        std::string request = tmp;
-        std::string reply;
-
-        bool fail_flag = true;
-        for (retry = 0; retry < 100; retry++) {
-            if (!stream_to_socket(m_socket, request)) return false;
-            if (request.empty()) { fail_flag = false; break; }
-            usleep(50000);
-        }
-
-        if (fail_flag) return false;
-
-        fail_flag = true;
-        for (retry = 0; retry < 100; retry++) {
-            int readlen = nlRead(m_socket, tmp, sizeof(tmp));
-            if (readlen > 0) {
-                reply += std::string(tmp, tmp + readlen);
-                std::string::size_type end_of_hdr = reply.find("\r\n\r\n");
-                if (end_of_hdr != std::string::npos) {
-                    std::string::size_type end_of_first_line = reply.find("\r\n");
-                    reply.resize(end_of_first_line);
-                    fail_flag = false;
-                    break;
-                }
-            }
-            usleep(50000);
-        }
-
-        if (fail_flag) return false;
-
-        int http_code = 0;
-        if (sscanf(reply.c_str(), "%s %d", tmp, &http_code) != 2) {
-            error_message = "Invalid or no reply from HTTP proxy";
-            return false;
-        }
-
-        if (http_code != 200) {
-            sprintf(tmp, "HTTP proxy returned error %d", http_code);
-            error_message = tmp;
-            return false;
-        }
-    }
-#else
-    m_socket = -1;
-    std::string proxy = http_proxy;
-    if (proxy == "disabled") proxy = "";
-    if (!proxy.empty()) {
-        error_message = "Proxy is not supported for BSD sockets network code";
+    m_socket = tcp_connect(proxy_host, proxy_port);
+    if (m_socket == -1) {
+        error_message = "Failed to connect to HTTP proxy: " + tcp_error();
         return false;
     }
-    m_socket = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in sin;
-    std::string host_str, port_str;
+    char port_str[16];
+    sprintf(port_str, ":%d", port);
+    return open_http_tunnel(host + port_str, http_proxy_login, error_message);
+}
 
-    if (!split_with_colon(ufo2000_server, host_str, port_str)) {
-        host_str = ufo2000_server;
-        port_str = "2000";
+/**
+ * Let the HTTP proxy connect to the server. After this, it just forwards everything.
+ */
+bool ClientServer::open_http_tunnel(
+    const std::string &ufo2000_server,
+    const std::string &http_proxy_login,
+    std::string &error_message)
+{
+    m_stream_out = "CONNECT " + ufo2000_server + " HTTP/1.1\r\n";
+    if (!http_proxy_login.empty()) {
+        std::string login_base64;
+        string_to_base64(http_proxy_login.c_str(), login_base64);
+        m_stream_out += "Proxy-Authorization: Basic " + login_base64 + "\r\n";
+    }
+    m_stream_out += "\r\n";
+
+    error_message = "Invalid or no reply from HTTP proxy";
+
+    std::string::size_type end_of_header = std::string::npos;
+    for (int retry = 0; retry < 200 && end_of_header == std::string::npos; retry++) {
+        if (retry > 0) usleep(50000);
+        if (!stream_to_socket(m_socket, m_stream_out)) return false;
+        bool connected = read_from_socket();
+        end_of_header = m_stream.find("\r\n\r\n");
+        if (!connected && end_of_header == std::string::npos) return false;
+    }
+    if (end_of_header == std::string::npos) return false;
+
+    int http_code = 0;
+    if (sscanf(m_stream.c_str(), "HTTP/%*s %d", &http_code) != 1) return false;
+    if (http_code != 200) {
+        char buffer[64];
+        sprintf(buffer, "HTTP proxy returned error %d", http_code);
+        error_message = buffer;
+        return false;
     }
 
-    struct hostent *host = gethostbyname(host_str.c_str());
-    memcpy(&sin.sin_addr.s_addr, host->h_addr, host->h_length);
-    sin.sin_family = AF_INET;
-    sin.sin_port = htons(atoi(port_str.c_str()));
-
-    while (::connect (m_socket, (struct sockaddr *)&sin, sizeof(sin)) == -1 && errno != EISCONN) {
-        if (errno != EINTR)  {
-            error_message = strerror(errno);
-            close(m_socket);
-            m_socket = -1;
-            return false;
-        }
-    }
-
-    int flags = fcntl(m_socket, F_GETFL, 0);
-    fcntl(m_socket, F_SETFL, flags | O_NONBLOCK);
-#endif
+    m_stream.erase(0, end_of_header + 4);
     return true;
 }
 
 ClientServer::~ClientServer()
 {
-#ifdef HAVE_HAWKNL
-    if (m_socket != NL_INVALID)
-        nlClose(m_socket);
-#else
-    if (m_socket != -1)
-        close(m_socket);
-#endif
+    if (m_socket != -1) tcp_close(m_socket);
 }
 
 bool ClientServer::send_packet(NLuint id, const std::string &packet)
@@ -727,40 +693,34 @@ bool ClientServer::flush_sent_packets()
     return true;
 }
 
+/**
+ * Read all data that has already arrived
+ *
+ * @return  false if the connection is lost
+ */
+bool ClientServer::read_from_socket()
+{
+    int readlen;
+    char buffer[4096];
+
+    while ((readlen = tcp_read(m_socket, buffer, sizeof(buffer))) > 0)
+        m_stream.append(buffer, readlen);
+
+    return readlen != -1;
+}
+
+/**
+ * Get the next packet from the server
+ *
+ * @return  1 if there is one, 0 if there is none at the moment, or -1 if the connection is lost
+ */
 int ClientServer::recv_packet(NLuint &id, std::string &packet)
 {
-#ifdef HAVE_HAWKNL
-    int readlen;
-    NLbyte buffer[128];
+    bool connected = read_from_socket();
 
-    unsigned long stream_size_before = m_stream.size();
-
-    while ((readlen = nlRead(m_socket, buffer, sizeof(buffer))) > 0)
-        m_stream.append(buffer, readlen);
-
-    if (stream_size_before == m_stream.size() && readlen == NL_INVALID)
-    {
-        NLenum err = nlGetError();
-        if (err == NL_SOCK_DISCONNECT || err == NL_MESSAGE_END)
-            return -1;
-    }
-#else
-    int readlen;
-    char buffer[128];
-
-    unsigned long stream_size_before = m_stream.size();
-
-    while ((readlen = recv(m_socket, buffer, sizeof(buffer), 0)) > 0)
-        m_stream.append(buffer, readlen);
-
-    if (stream_size_before == m_stream.size() && readlen == -1)
-    {
-        if (errno != EAGAIN && errno != EINTR)
-            return -1;
-    }
-#endif
-
+//  Everything that arrived before the connection was lost is still processed
     int result = stream_to_packet(m_stream, id, packet);
+    if (result == 0 && !connected) return -1;
     if (result < 0) return result;
 
     if (result && (id == SRV_KEEP_ALIVE)) {

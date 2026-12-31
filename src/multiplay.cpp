@@ -221,7 +221,7 @@ int Net::recv(std::string &pkt)
             return pkt.size();
         case GAME_TYPE_INTERNET_SERVER:
             NLuint id;
-            if (!m_internet_server->recv_packet(id, pkt) || id != SRV_GAME_PACKET) {
+            if (m_internet_server->recv_packet(id, pkt) <= 0 || id != SRV_GAME_PACKET) {
                 pkt = "";
                 return 0;
             } else {

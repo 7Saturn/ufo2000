@@ -360,10 +360,9 @@ int main(int argc, char *argv[])
     write_pid_file();
 #endif
 
-    std::string error_message;
-    NLsocket serversock = tcp_listen(g_srv_tcp_port, error_message);
+    NLsocket serversock = tcp_listen(g_srv_tcp_port);
     if (serversock == -1) {
-        server_log("Can not open port %lu: %s\n", g_srv_tcp_port, error_message.c_str());
+        server_log("Can not open port %lu: %s\n", g_srv_tcp_port, tcp_error().c_str());
         exit(1);
     }
 

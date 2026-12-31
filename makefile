@@ -13,10 +13,6 @@
 # The game depends on allegro (4.x), expat, freetype and libpng libraries,   #
 # so you need to install them before running make.                           #
 #                                                                            #
-# HawkNL library (version 1.68) is only needed for the Windows version of    #
-# the client program (the game itself). There are plans to get rid of HawkNL #
-# completely.                                                                #
-#                                                                            #
 # ufo2000 server also needs SQLite library (version 3).                      #
 #                                                                            #
 # DUMB (0.9.2) and Ogg Vorbis are optional (they allow to play music in XM,  #
@@ -123,7 +119,7 @@ SRCS = bullet.cpp cell.cpp config.cpp connect.cpp crc32.cpp           \
        keys.cpp main.cpp mainmenu.cpp map.cpp map_pathfind.cpp        \
        minimap.cpp mouse.cpp multiplay.cpp music.cpp packet.cpp       \
        pck.cpp persist.cpp place.cpp platoon.cpp position.cpp         \
-       random.cpp scenario.cpp server_gui.cpp                         \
+       random.cpp scenario.cpp server_gui.cpp server_socket.cpp       \
        server_protocol.cpp server_transport.cpp skin.cpp soldier.cpp  \
        fpasprite.cpp gui.cpp                                          \
        sound.cpp spk.cpp stats.cpp terrapck.cpp text.cpp units.cpp    \
@@ -193,9 +189,7 @@ ifdef win32
 	CFLAGS += -DWIN32 -DALLEGRO_STATICLINK \
 	          -I mingw-libs/include -I mingw-libs/include/freetype2 \
 	          -L mingw-libs/lib
-	# Only the client uses HawkNL, the server has its own socket code
-	CLIENT_CFLAGS += -DHAVE_HAWKNL
-	LIBS += -lNL_s -lalleg_s -lws2_32 -lkernel32 -luser32 -lgdi32 -lcomdlg32 \
+	LIBS += -lalleg_s -lws2_32 -lkernel32 -luser32 -lgdi32 -lcomdlg32 \
 	        -lole32 -ldinput -lddraw -ldxguid -lwinmm -ldsound
 	SERVER_LIBS += -lws2_32
 ifdef no_exchndl
@@ -263,10 +257,10 @@ $(OBJDIR)-srv/%.o: %.c
 	$(CXX) -x c -MMD $(CFLAGS) -DENABLE_UFO2K_SERVER -c $< -o $@
 
 $(OBJDIR)/%.o: %.cpp
-	$(CXX) -MMD $(CFLAGS) $(CLIENT_CFLAGS) -c $< -o $@
+	$(CXX) -MMD $(CFLAGS) -c $< -o $@
 
 $(OBJDIR)/%.o: %.c
-	$(CXX) -x c -MMD $(CFLAGS) $(CLIENT_CFLAGS) -c $< -o $@
+	$(CXX) -x c -MMD $(CFLAGS) -c $< -o $@
 
 $(NAME): $(OBJS)
 	$(CXX) $(CFLAGS) -o $@ $^ $(LIBS) $(SUBSYSTEM)
