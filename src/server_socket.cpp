@@ -120,6 +120,10 @@ static bool start_network()
     return true;
 }
 
+//! Size of the buffers of the operating system in bytes. They would grow up to several
+//! megabytes per connection otherwise. A client only needs so much for a short time
+#define SERVER_BUFFER_SIZE 131072
+
 int tcp_listen(int port)
 {
     if (!start_network()) return -1;
@@ -139,6 +143,12 @@ int tcp_listen(int port)
     if (listen_socket != -1)
         setsockopt(listen_socket, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable));
 #endif
+    if (listen_socket != -1) {
+    //  The accepted connections inherit this
+        int size = SERVER_BUFFER_SIZE;
+        setsockopt(listen_socket, SOL_SOCKET, SO_SNDBUF, (const char *)&size, sizeof(size));
+        setsockopt(listen_socket, SOL_SOCKET, SO_RCVBUF, (const char *)&size, sizeof(size));
+    }
     if (listen_socket != -1 &&
             bind(listen_socket, (struct sockaddr *)&address, sizeof(address)) == 0 &&
             listen(listen_socket, SOMAXCONN) == 0 &&

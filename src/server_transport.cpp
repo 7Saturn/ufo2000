@@ -478,6 +478,7 @@ void ServerDispatch::Run(int sock)
         it = m_clients_by_socket.begin();
         while (it != m_clients_by_socket.end()) {
             ServerClient *client = it->second; it++;
+            client->send_more_data();
             if (client->m_stream_out.empty()) continue;
 
             bool connected = client->send_waiting_data();
@@ -501,10 +502,29 @@ void ServerDispatch::Run(int sock)
     }
 }
 
+//! Amount of data in bytes that can wait until a client is ready to receive it. This is
+//! the memory that a single client can occupy
+#define WAITING_DATA_LIMIT (16 * PACKET_SIZE_LIMIT)
+
+/**
+ * Send a packet. Everything that the client does not receive right now has to wait. If
+ * this becomes too much, the connection will be closed.
+ *
+ * @return  false if the connection is lost or will be closed
+ */
 bool ServerClient::send_packet_back(unsigned int id, const std::string &packet)
 {
+    if (m_error) return false;
+
     packet_to_stream(m_stream_out, id, packet);
-    return send_waiting_data();
+    if (!send_waiting_data()) return false;
+
+    if (m_stream_out.size() > WAITING_DATA_LIMIT) {
+        server_log("user '%s' does not receive the data, closing the connection\n", m_name.c_str());
+        m_error = true;
+        return false;
+    }
+    return true;
 }
 
 /**

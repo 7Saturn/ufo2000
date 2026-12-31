@@ -72,6 +72,7 @@ bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
 {
     if(player->game)
         DeactivatePlayer(player);
+    player->stop_sending_match();
 
     int position = 0;
     try {
@@ -192,7 +193,8 @@ void Server_Game_UFO::PacketToServer(ServerClientUfo* sender, int packet_type, c
 
         ServerClientUfo* recipient = players[2-sender->position];
 
-        if (packet_type == SRV_GAME_PACKET && recipient) {
+        // A player who is still receiving the stored packets will also get this one
+        if (packet_type == SRV_GAME_PACKET && recipient && !recipient->is_receiving_match(game_id)) {
             recipient->send_packet_back(SRV_GAME_PACKET, packet);
             db_conn.executenonquery("update ufo2000_game_players set last_sended_packet=%d where game=%d and player='%q';",
             last_received_packed, game_id, recipient->m_name.c_str());

@@ -71,6 +71,23 @@ class ServerClientUfo: public ServerClient
     std::string            m_realm;
     std::string            m_system;
     std::string            m_version;
+
+    double                 m_lobby_traffic;      //!< see check_lobby_traffic()
+    double                 m_lobby_traffic_time;
+
+    //! Match from the database that is sent to the client, see send_more_data()
+    struct StoredMatch {
+        long int game_id;
+        bool     watch_only;    //!< the user does not continue the match, but only watches it
+        bool     complete;      //!< there is nothing left to send
+        bool     started;       //!< "START" has already been sent
+        long int last_packet;   //!< number of the last packet that has been sent
+        long int seen_packet;   //!< the user has already seen everything up to this packet
+        double   request_time;
+
+        StoredMatch() : game_id(0), watch_only(false), complete(true), started(false),
+            last_packet(0), seen_packet(0), request_time(0) { }
+    } m_stored_match;
 public:
     static int             m_games_started;
     static std::string     m_last_user_name;
@@ -78,9 +95,18 @@ public:
     
     ServerClientUfo(ServerDispatch *d, int s)
         : ServerClient(d, s), m_busy(false), m_login_delayed(false),
-          m_invalid_packet(false), game(NULL) { }
+          m_invalid_packet(false), m_lobby_traffic(0), m_lobby_traffic_time(0),
+          game(NULL) { }
     virtual ~ServerClientUfo();
     bool recv_packet(unsigned int id, const std::string &packet);
+    void send_more_data();
+
+    //! True while the client receives the packets of this match from the database
+    bool is_receiving_match(long int game_id)
+    {
+        return m_stored_match.game_id == game_id && !m_stored_match.complete;
+    }
+    void stop_sending_match() { m_stored_match.complete = true; }
 
     const std::string & get_realm() { return m_realm; }
     const std::string & get_system() { return m_system; }
@@ -96,6 +122,9 @@ public:
 
 private:
     void logout();
+    bool check_lobby_traffic(int size);
+    bool is_repeated_request(long int game_id, bool watch_only);
+    void start_sending_match(long int game_id, bool watch_only, long int seen_packet);
     bool add_user(const std::string &username, const std::string &password);
     int validate_user(const std::string &username, const std::string &password);
 };

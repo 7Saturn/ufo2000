@@ -111,6 +111,10 @@ protected:
     bool send_waiting_data();
     int check_connection();
 
+//  This function is called in every round. It can be used for sending a large amount
+//  of data in portions
+    virtual void send_more_data() { }
+
 public:
     ServerClient(ServerDispatch *server, int socket);
     virtual ~ServerClient();
