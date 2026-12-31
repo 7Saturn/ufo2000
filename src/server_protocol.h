@@ -75,10 +75,10 @@ public:
     static std::string     m_last_user_name;
     static double          m_last_user_disconnect_time;
     
-    ServerClientUfo(ServerDispatch *d, NLsocket s)
+    ServerClientUfo(ServerDispatch *d, int s)
         : ServerClient(d, s), m_busy(false), m_login_delayed(false), game(NULL) { }
     virtual ~ServerClientUfo();
-    bool recv_packet(NLuint id, const std::string &packet);
+    bool recv_packet(unsigned int id, const std::string &packet);
 
     const std::string & get_realm() { return m_realm; }
     const std::string & get_system() { return m_system; }

@@ -188,7 +188,7 @@ void ServerDispatch::MakeHtmlReport(std::string &html_body)
 //! The same during a match, which should survive a short network failure
 #define MATCH_TIMEOUT 120
 
-ServerClient *ServerDispatch::CreateServerClient(NLsocket socket)
+ServerClient *ServerDispatch::CreateServerClient(int socket)
 {
     tcp_set_timeout(socket, LOBBY_TIMEOUT);
     return new ServerClientUfo(this, socket);
@@ -238,7 +238,7 @@ void ServerClientUfo::logout()
     }
 }
 
-bool ServerClientUfo::recv_packet(NLuint id, const std::string &raw_packet)
+bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet)
 {
     std::string packet = raw_packet;
     std::map<std::string, std::string> packet_properties;
@@ -666,7 +666,7 @@ bool ClientServerUfo::login(
         return false;
     }
 
-    NLuint id;
+    unsigned int id;
     if (wait_packet(id, error_message) == -1) {
         error_message = "Failed to connect";
         return false;

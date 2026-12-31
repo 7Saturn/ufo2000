@@ -463,7 +463,7 @@ int connect_internet_server()
 
     while (true)
     {
-        NLuint id;
+        unsigned int id;
         std::string packet;
         int res = server->recv_packet(id, packet);
         if (res == -1) {

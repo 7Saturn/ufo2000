@@ -360,7 +360,7 @@ int main(int argc, char *argv[])
     write_pid_file();
 #endif
 
-    NLsocket serversock = tcp_listen(g_srv_tcp_port);
+    int serversock = tcp_listen(g_srv_tcp_port);
     if (serversock == -1) {
         server_log("Can not open port %lu: %s\n", g_srv_tcp_port, tcp_error().c_str());
         exit(1);

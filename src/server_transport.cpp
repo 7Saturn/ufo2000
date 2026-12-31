@@ -40,17 +40,17 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "server_socket.h"
 
 /**
- * $$$ Hack - to workaround HawkNL bug - sizeof(NLulong) == 8 on 64-bit systems
- * We use NLuint as 32-bit type here
+ * Convert a number between the byte order of this computer and the one in packets,
+ * which is big endian on all systems
  */
-static NLuint nlSwapi(NLuint x)
+static unsigned int swap_bytes(unsigned int x)
 {
     int tmp = 1;
     if (*(char *)&tmp == 1)
     {
         // swap is needed
-        return (NLuint)(((((NLuint)x) & 0x000000ff) << 24) | ((((NLuint)x) & 0x0000ff00) << 8) | 
-            ((((NLuint)x) & 0x00ff0000) >> 8) | ((((NLuint)x) & 0xff000000) >> 24));
+        return ((x & 0x000000ff) << 24) | ((x & 0x0000ff00) << 8) |
+            ((x & 0x00ff0000) >> 8) | ((x & 0xff000000) >> 24);
     } else {
         // swap is not needed
         return x;
@@ -75,7 +75,7 @@ static bool next_period(double &start, double length)
     return true;
 }
 
-ServerClient::ServerClient(ServerDispatch *server, NLsocket socket)
+ServerClient::ServerClient(ServerDispatch *server, int socket)
     :m_socket(socket), m_server(server)
 {
     m_error = false;
@@ -172,28 +172,28 @@ int ServerClient::check_connection()
 
 #define PACKET_HEADER_SIZE 8
 
-static int stream_to_packet(std::string &stream, NLuint &id, std::string &packet)
+static int stream_to_packet(std::string &stream, unsigned int &id, std::string &packet)
 {
     if (stream.size() < PACKET_HEADER_SIZE) return 0;
 
     const char *p = stream.data();
 
-    NLuint size = nlSwapi(*(NLuint *)p);
+    unsigned int size = swap_bytes(*(unsigned int *)p);
     if (size > PACKET_SIZE_LIMIT) return -1;
 
 //  if the packet is still not completely transmitted, exit from this cycle
     if (stream.size() < PACKET_HEADER_SIZE + size) return 0;
 
-    id = nlSwapi(*(NLuint *)(p + 4));
+    id = swap_bytes(*(unsigned int *)(p + 4));
     packet = std::string(p + PACKET_HEADER_SIZE, size);
     stream.erase(stream.begin(), stream.begin() + PACKET_HEADER_SIZE + size);
     return 1;
 }
 
-static bool packet_to_stream(std::string &stream, NLuint id, const std::string &packet)
+static bool packet_to_stream(std::string &stream, unsigned int id, const std::string &packet)
 {
-    NLuint size = nlSwapi(packet.size());
-    id = nlSwapi(id);
+    unsigned int size = swap_bytes(packet.size());
+    id = swap_bytes(id);
     
     stream += std::string((const char *)&size, sizeof(size));
     stream += std::string((const char *)&id, sizeof(id));
@@ -213,7 +213,7 @@ static bool packet_to_stream(std::string &stream, NLuint id, const std::string &
  * @return  true  - everything is processed\n
  *          false - there may be more packets, they have to wait for the next round
  */
-bool ServerDispatch::HandleSocket(NLsocket socket)
+bool ServerDispatch::HandleSocket(int socket)
 {
     ServerClient *client = m_clients_by_socket[socket];
     std::string &stream = client->m_stream;
@@ -241,7 +241,7 @@ bool ServerDispatch::HandleSocket(NLsocket socket)
     }
 
     for (int i = 0; i < PACKETS_PER_ROUND_LIMIT; i++) {
-        NLuint id;
+        unsigned int id;
         std::string packet;
 
         int result = stream_to_packet(stream, id, packet);
@@ -287,7 +287,7 @@ unsigned long ServerDispatch::CountConnections(const std::string &address, bool 
     std::string::size_type length = address.find(':') + 1;
     unsigned long count = 0;
 
-    std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
+    std::map<int, ServerClient *>::iterator it = m_clients_by_socket.begin();
     while (it != m_clients_by_socket.end()) {
         ServerClient *client = it->second; it++;
         if (only_users && client->m_name.empty()) continue;
@@ -328,7 +328,7 @@ bool ServerDispatch::CloseOldestConnection()
 {
     ServerClient *oldest = NULL;
 
-    std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
+    std::map<int, ServerClient *>::iterator it = m_clients_by_socket.begin();
     while (it != m_clients_by_socket.end()) {
         ServerClient *client = it->second; it++;
         if (!client->m_name.empty()) continue;
@@ -345,7 +345,7 @@ bool ServerDispatch::CloseOldestConnection()
  * Close a new connection right away. There is only one log message per second, so
  * nobody can fill the disk just by trying again and again.
  */
-void ServerDispatch::RejectConnection(NLsocket socket, const std::string &address, const char *reason)
+void ServerDispatch::RejectConnection(int socket, const std::string &address, const char *reason)
 {
     tcp_close(socket);
     m_rejected_connections++;
@@ -360,7 +360,7 @@ void ServerDispatch::HandleNewConnections()
 //  Check timeouts for authentication
     double now = get_time();
 
-    std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
+    std::map<int, ServerClient *>::iterator it = m_clients_by_socket.begin();
     while (it != m_clients_by_socket.end()) {
         ServerClient *client = it->second; it++;
         if (!client->m_name.empty()) continue;
@@ -373,7 +373,7 @@ void ServerDispatch::HandleNewConnections()
 //  check for new clients
     do {
         std::string address;
-        NLsocket newsock = tcp_accept(m_socket, address);
+        int newsock = tcp_accept(m_socket, address);
         if (newsock == -1) {
         //  There may be another reason than that nobody wants to connect at the moment
             static double last_error_time = 0;
@@ -442,7 +442,7 @@ void ServerDispatch::HandleClient(ServerClient *client)
         delete client;
 }
 
-void ServerDispatch::Run(NLsocket sock)
+void ServerDispatch::Run(int sock)
 {
     m_connection_time  = get_time();
     m_traffic_in       = 0;
@@ -465,7 +465,7 @@ void ServerDispatch::Run(NLsocket sock)
         HandleNewConnections();
         
     //  Loop through the clients and read the packets
-        std::map<NLsocket, ServerClient *>::iterator it = m_clients_by_socket.begin();
+        std::map<int, ServerClient *>::iterator it = m_clients_by_socket.begin();
         while (it != m_clients_by_socket.end()) {
             ServerClient *client = it->second; it++;
             HandleClient(client);
@@ -490,7 +490,7 @@ void ServerDispatch::Run(NLsocket sock)
     }
 }
 
-bool ServerClient::send_packet_back(NLuint id, const std::string &packet)
+bool ServerClient::send_packet_back(unsigned int id, const std::string &packet)
 {
     packet_to_stream(m_stream_out, id, packet);
     return send_waiting_data();
@@ -499,7 +499,7 @@ bool ServerClient::send_packet_back(NLuint id, const std::string &packet)
 /**
  * Sent packet to all other successfully logged in players
  */
-bool ServerClient::send_packet_all(NLuint id, const std::string &packet)
+bool ServerClient::send_packet_all(unsigned int id, const std::string &packet)
 {
     std::map<std::string, ServerClient *>::iterator it = m_server->m_clients_by_name.begin();
     while (it != m_server->m_clients_by_name.end()) {
@@ -519,7 +519,7 @@ bool ServerClient::send_packet_all(NLuint id, const std::string &packet)
  *
  * @return  false if the connection is lost
  */
-static bool stream_to_socket(NLsocket socket, std::string &stream)
+static bool stream_to_socket(int socket, std::string &stream)
 {
     int size_written = tcp_write(socket, stream.data(), stream.size());
     if (size_written == -1) return false;
@@ -665,13 +665,13 @@ ClientServer::~ClientServer()
     if (m_socket != -1) tcp_close(m_socket);
 }
 
-bool ClientServer::send_packet(NLuint id, const std::string &packet)
+bool ClientServer::send_packet(unsigned int id, const std::string &packet)
 {
     packet_to_stream(m_stream_out, id, packet);
     return stream_to_socket(m_socket, m_stream_out);
 }
 
-bool ClientServer::send_packet(NLuint id, const std::map<std::string, std::string> &packet)
+bool ClientServer::send_packet(unsigned int id, const std::map<std::string, std::string> &packet)
 {
     std::string buffer;
     encode_stringmap(packet, buffer);
@@ -714,7 +714,7 @@ bool ClientServer::read_from_socket()
  *
  * @return  1 if there is one, 0 if there is none at the moment, or -1 if the connection is lost
  */
-int ClientServer::recv_packet(NLuint &id, std::string &packet)
+int ClientServer::recv_packet(unsigned int &id, std::string &packet)
 {
     bool connected = read_from_socket();
 
@@ -734,7 +734,7 @@ int ClientServer::recv_packet(NLuint &id, std::string &packet)
     return result;
 }
 
-int ClientServer::wait_packet(NLuint &id, std::string &buffer)
+int ClientServer::wait_packet(unsigned int &id, std::string &buffer)
 {
     for (int retry = 0; retry < 100; retry++) {
         if (!flush_sent_packets()) return -1;
