@@ -67,6 +67,7 @@ class ServerClientUfo: public ServerClient
     std::set<std::string>  m_challenged_opponents;
     bool                   m_busy;
     bool                   m_login_delayed;
+    bool                   m_invalid_packet; //!< has been reported in the log
     std::string            m_realm;
     std::string            m_system;
     std::string            m_version;
@@ -76,7 +77,8 @@ public:
     static double          m_last_user_disconnect_time;
     
     ServerClientUfo(ServerDispatch *d, int s)
-        : ServerClient(d, s), m_busy(false), m_login_delayed(false), game(NULL) { }
+        : ServerClient(d, s), m_busy(false), m_login_delayed(false),
+          m_invalid_packet(false), game(NULL) { }
     virtual ~ServerClientUfo();
     bool recv_packet(unsigned int id, const std::string &packet);
 

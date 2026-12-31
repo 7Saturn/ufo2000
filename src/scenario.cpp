@@ -311,10 +311,13 @@ void Scenario::new_coords ()
         break;
 
         case SC_SABOTAGE:
-        x1 = (rand() % ((mapdata.x_size - 2) * 10)) + 20;
-        x2 = (rand() % ((mapdata.x_size - 2) * 10)) + 20;
-        y1 = rand() % (mapdata.y_size * 10);
-        y2 = rand() % (mapdata.y_size * 10);
+        // The smallest maps consist of the deployment zones only
+        if (mapdata.x_size > 2) {
+            x1 = (rand() % ((mapdata.x_size - 2) * 10)) + 20;
+            x2 = (rand() % ((mapdata.x_size - 2) * 10)) + 20;
+            y1 = rand() % (mapdata.y_size * 10);
+            y2 = rand() % (mapdata.y_size * 10);
+        }
 
         return;
 
@@ -448,6 +451,9 @@ int Scenario::conditions_sabotage ()
     int len = 0;
 
     int i;
+
+    if (!map->cell_inside(0, x1, y1) || !map->cell_inside(0, x2, y2))
+        return 0;
 
     map->cell(0, x1, y1)->get_place()->build_items_stats(buf, len);
     for (i = 0; i < len; i++) {

@@ -28,6 +28,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "server_config.h"
 #include "server_socket.h"
 #include "server_game.h"
+#include "packet_format.h"
 #include "md5/md5.h"
 
 /**
@@ -257,6 +258,15 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
     // this is only the answer to check_connection()
     if (m_name != "" && id == SRV_KEEP_ALIVE)
         return true;
+
+    // Old clients do not check what they receive, so the other player does not
+    // get anything that could do harm to his computer
+    if (game && id == SRV_GAME_PACKET && !is_valid_game_packet(packet, position)) {
+        if (!m_invalid_packet)
+            server_log("invalid packets from '%s' in match %ld\n", m_name.c_str(), game->game_id);
+        m_invalid_packet = true;
+        return true;
+    }
 
     if (game) {
         game->PacketToServer(this, id, packet);

@@ -34,6 +34,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "text.h"
 #include "random.h"
 #include "script_api.h"
+#include "packet_format.h"
 
 static std::list<std::string> g_hotseat_cmd_queue;
 
@@ -64,15 +65,22 @@ void closehotseatgame()
     while (!g_hotseat_cmd_queue.empty()) g_hotseat_cmd_queue.pop_front();
 }
 
-void Net::error(char *str)
+/**
+ * Report that a packet cannot be used
+ *
+ * @return always 0, which is the result of recv_...() functions in this case
+ */
+int Net::error(const char *str)
 {
     g_console->printf("___error in %s___", str);
     log("%s\n", str);
+    return 0;
 }
 
 Net::Net()
 {
     SEND = 1;
+    itaken = NULL;
     queue = new BQ(1000);
     connect = new Connect();
     flog = fopen(F("$(home)/ufo2000.log"), "wt");
@@ -113,6 +121,7 @@ int Net::init()
 {
     log("%s\n", "init()");
     SEND = 1;
+    itaken = NULL;
     
     if (queue != NULL) delete queue;
     queue = new BQ(1000);
@@ -171,6 +180,53 @@ Soldier *Net::findman(int NID)
     if (ss == NULL) ss = platoon_local->findman(NID);
 
     return ss;
+}
+
+/**
+ * Check if it is the turn of the player who has sent the current packet. This
+ * player also sends the reaction shots of the other one. In a hotseat game, the
+ * position of the sender is not reliable, but these packets don't come from
+ * somebody else.
+ */
+bool Net::is_turn_of_sender()
+{
+    return !is_network_game() || pkt.Position == turn % 2 + 1;
+}
+
+/**
+ * Find a soldier who has to do something
+ *
+ * @return NULL if there is no such soldier, or if he cannot do anything now
+ */
+Soldier *Net::find_active_man(int NID)
+{
+    Soldier *ss = findman(NID);
+    if (ss == NULL || !ss->is_active() || !is_turn_of_sender()) return NULL;
+    return ss;
+}
+
+/**
+ * Check if a position is inside of the map that is selected in the planner
+ */
+static bool is_on_map(int lev, int col, int row)
+{
+    return lev >= 0 && lev < mapdata.z_size &&
+           col >= 0 && col < mapdata.x_size * 10 &&
+           row >= 0 && row < mapdata.y_size * 10;
+}
+
+/**
+ * Check if a match can be started with these soldiers
+ */
+static bool valid_PLAYERDATA(const PLAYERDATA &pd)
+{
+    if (pd.size < 1 || pd.size > SQUAD_LIMIT) return false;
+
+    for (int i = 0; i < pd.size; i++) {
+        if (!is_on_map(pd.lev[i], pd.col[i], pd.row[i])) return false;
+        if (!Soldier::valid_ITEMDATA(pd.id[i])) return false;
+    }
+    return true;
 }
 
 void Net::send_message(const std::string &msg)
@@ -233,8 +289,6 @@ int Net::recv(std::string &pkt)
         case GAME_TYPE_REPLAY:
             // loads packet from replay file up to \n, needs to 
             // be rewritten in a proper way
-            //Warning, change the buffer size only if you also change it in packet.h
-            //Replays depend on the buffersize
             char buffer[100000];
             m_ireplay_file->getline(buffer, 100000);
             pkt = buffer;
@@ -255,6 +309,43 @@ bool Net::connection_lost()
 {
     return is_network_game() && m_internet_server->connection_lost()
         && (queue->empty() || g_game_receiving);
+}
+
+/**
+ * Check if a packet can be processed at the moment. Most of them need data that
+ * only exists in the mission planner or during the match.
+ */
+bool Net::is_expected(int cmd_id)
+{
+    switch (cmd_id) {
+        case CMD_NONE:
+        case CMD_RESTARTGAME: // is not used any more
+            return false;
+        case CMD_MESSAGE:
+        case CMD_NOTICE:
+        case CMD_QUITGAME:
+        case CMD_FINISH_PLANNER:
+        case CMD_RECOVERY_STOP:
+        case CMD_START_VISIBLE_RECOVERY:
+            return true;
+        case CMD_EQUIPMENT_LIST:
+        case CMD_EQUIPMENT_CHOICE:
+        case CMD_TERRAIN_CRC32:
+        case CMD_MAP_DATA:
+        case CMD_SCENARIO:
+        case CMD_RULES:
+        case CMD_OPTIONS:
+        case CMD_TIME_LIMIT:
+        case CMD_P2_ISSIT:
+        case CMD_ADD_UNIT:
+        case CMD_SELECT_UNIT:
+        case CMD_DESELECT_UNIT:
+        case CMD_UNIT_DATA_SIZE:
+        case CMD_UNIT_DATA:
+            return MODE == PLANNER;
+        default:
+            return GAMELOOP != 0;
+    }
 }
 
 extern int build_crc();
@@ -291,7 +382,17 @@ void Net::check()
 
     log("recv:[%s]\n", packet.c_str());
 
-    int cmd_id = pkt.command((char *)packet.data(), packet.size());
+    // Only the opponent sends packets. When a match is continued, the server
+    // sends those of both players.
+    int sender = (is_network_game() && !g_game_receiving) ? (HOST ? 2 : 1) : 0;
+    int cmd_id = CMD_NONE;
+    if (is_valid_game_packet(packet, sender))
+        cmd_id = pkt.command(packet);
+    if (!is_expected(cmd_id)) {
+        error("invalid packet");
+        return;
+    }
+
     // Bad place, bad style. To apply command to rigth platoon we
     // just switch pointers. (andrew)
     if (g_game_receiving)
@@ -313,9 +414,6 @@ void Net::check()
             break;
         case CMD_QUITGAME:
             recv_quit();
-            break;
-        case CMD_RESTARTGAME:
-            recv_restart();
             break;
         case CMD_ENDTURN:
             recv_endturn();
@@ -423,10 +521,6 @@ void Net::check()
         case CMD_START_VISIBLE_RECOVERY:
             recv_start_visible_recovery();
             break;
-        case CMD_NONE:
-        case COMMAND_NUM:
-            ASSERT(false);
-            break;
     };
     if(GAMELOOP && net->gametype == GAME_TYPE_INTERNET_SERVER)
     {
@@ -470,40 +564,6 @@ int Net::recv_quit()
 	return 1;
 }
 
-extern void restartgame();
-int CONFIRM_REQUESTED = 0;
-
-void Net::send_restart()
-{
-    if (!SEND) return ;
-
-    pkt.create(CMD_RESTARTGAME);
-    pkt << CONFIRM_REQUESTED;
-    send();
-
-    if (CONFIRM_REQUESTED) {
-        restartgame();
-        CONFIRM_REQUESTED = 0;
-    }
-}
-
-int Net::recv_restart()
-{ //"REST"
-    int CONFIRMED;
-
-    pkt >> CONFIRMED;
-    if (CONFIRMED) {
-        restartgame();
-        CONFIRM_REQUESTED = 0;
-    }
-
-    if (!CONFIRMED) {
-        error("Remote want restart game, press F5 to confirm");
-        CONFIRM_REQUESTED = 1;
-    }
-    return 1;
-}
-
 #include "zlib.h"
 
 bool zlib_compress_string(std::string &dst, const std::string &src)
@@ -538,7 +598,7 @@ bool zlib_compress_string(std::string &dst, const std::string &src)
     return (err == Z_OK);
 }
 
-bool zlib_decompress_string(std::string &dst, const std::string &src)
+bool zlib_decompress_string(std::string &dst, const std::string &src, std::string::size_type size_limit)
 {
     z_stream stream;
     int err;
@@ -560,7 +620,7 @@ bool zlib_decompress_string(std::string &dst, const std::string &src)
     if (err != Z_OK) return false;
 
     dst = "";
-    while ((err = inflate(&stream, Z_SYNC_FLUSH)) == Z_OK)
+    while ((err = inflate(&stream, Z_SYNC_FLUSH)) == Z_OK && dst.size() < size_limit)
     {
         dst += std::string(&tmp[0], &tmp[stream.total_out]);
         stream.next_out = &tmp[0];
@@ -595,9 +655,11 @@ int Net::recv_endturn()
 { // "TURN"
     int crc; pkt >> crc;
 
+    if (!is_turn_of_sender()) return error("turn");
+
     std::string compressed_data; pkt >> compressed_data;
     std::string data;
-    zlib_decompress_string(data, compressed_data);
+    zlib_decompress_string(data, compressed_data, GAMESTATE_SIZE_LIMIT);
 
     recv_turn(crc, data);
     return 1;
@@ -619,9 +681,8 @@ int Net::recv_open_door()
 
     pkt >> NID;
 
-    Soldier *ss = findman(NID);
+    Soldier *ss = find_active_man(NID);
     if (ss != NULL) {
-        ASSERT(ss->is_active());
         SEND = 0;
         if (!ss->open_door())
             error("NID can't open door");
@@ -648,9 +709,8 @@ int Net::recv_change_pose()
 
     pkt >> NID;
 
-    Soldier *ss = findman(NID);
+    Soldier *ss = find_active_man(NID);
     if (ss != NULL) {
-        ASSERT(ss->is_active());
         SEND = 0;
         if (!ss->change_pose()) {
             error("NID can't change_pose");
@@ -715,7 +775,7 @@ int Net::recv_prime_grenade()
     pkt >> delay_time;
     pkt >> req_time;
 
-    Soldier *ss = findman(NID);
+    Soldier *ss = find_active_man(NID);
     if (ss != NULL) {
         SEND = 0;
         if (!ss->prime_grenade(iplace, delay_time, req_time))
@@ -746,10 +806,13 @@ int Net::recv_unload_ammo()
     pkt >> NID;
 
     Soldier *ss = findman(NID);
-    if (ss != NULL) {
+    if (ss != NULL && is_turn_of_sender()) {
         SEND = 0;
         if (!ss->unload_ammo(itaken)) {
             error("NID can't unload ammo");
+        }
+        else {
+            itaken = NULL;
         }
         SEND = 1;
         return 1;
@@ -780,11 +843,10 @@ int Net::recv_load_ammo()
     pkt >> srcplace;
 
     Soldier *ss = findman(NID);
-    if (ss != NULL) {
+    if (ss != NULL && is_turn_of_sender()) {
         SEND = 0;
         if (!ss->load_ammo(iplace, srcplace, itaken)) {
             error("NID can't load ammo");
-            return 1;
         }
         SEND = 1;
         return 1;
@@ -816,7 +878,7 @@ int Net::recv_select_item()
     pkt >> iy;
 
     Soldier *ss = findman(NID);
-    if (ss != NULL) {
+    if (ss != NULL && is_turn_of_sender()) {
         SEND = 0;
         itaken = ss->getitem(iplace, ix, iy);
         SEND = 1;
@@ -855,12 +917,17 @@ int Net::recv_deselect_item()
     pkt >> req_time;
 
     Soldier *ss = findman(NID);
-    if (ss != NULL) {
+    if (ss != NULL && is_turn_of_sender()) {
         if (itaken != NULL) {
             SEND = 0;
-            if (!ss->putitem(itaken, iplace, ix, iy))
+            if (!ss->putitem(itaken, iplace, ix, iy)) {
                 error("can't put item");
-            ss->spend_time(req_time);
+            }
+            else {
+                itaken = NULL;
+            }
+            if (ss->havetime(req_time) == OK)
+                ss->spend_time(req_time);
             SEND = 1;
             return 1;
         } else {
@@ -895,9 +962,10 @@ int Net::recv_move()
     pkt >> col;
     pkt >> row;
 
-    Soldier *ss = findman(NID);
+    if (!g_map->cell_inside(lev, col, row)) return error("move");
+
+    Soldier *ss = find_active_man(NID);
     if (ss != NULL) {
-        ASSERT(ss->is_active());
         SEND = 0;
         if (net->gametype == GAME_TYPE_REPLAY) sel_man = ss;
         ss->wayto(lev, col, row);
@@ -928,9 +996,8 @@ int Net::recv_face()
     pkt >> col;
     pkt >> row;
 
-    Soldier *ss = findman(NID);
+    Soldier *ss = find_active_man(NID);
     if (ss != NULL) {
-        ASSERT(ss->is_active());
         SEND = 0;
         ss->faceto(col, row);
         SEND = 1;
@@ -957,9 +1024,8 @@ int Net::recv_use_elevator()
     pkt >> NID;
     pkt >> dz;
 
-    Soldier *ss = findman(NID);
+    Soldier *ss = find_active_man(NID);
     if (ss != NULL) {
-        ASSERT(ss->is_active());
         SEND = 0;
         ss->use_elevator(dz);
         SEND = 1;
@@ -1003,12 +1069,16 @@ int Net::recv_target_action()
     pkt >> iplace;
     action = (Action) iaction;
 
-    Soldier *ss = findman(NID);
+    if (!g_map->inside(z0, x0, y0) || !g_map->inside(zd, xd, yd) ||
+            (z0 == zd && x0 == xd && y0 == yd)) return error("target action");
+
+    Soldier *ss = find_active_man(NID);
     if (ss != NULL) {
         SEND = 0;
         if (ss->do_target_action(z0, x0, y0, zd, xd, yd, action, iplace)) {
             error("NID can't perform the required target action");
         }
+        TARGET = 0; // only the local player can select a target
         SEND = 1;
         return 1;
     } else
@@ -1081,6 +1151,9 @@ int Net::recv_select_unit()
     pkt >> col;
     pkt >> row;
 
+    // The other player may not know yet that the map has been changed
+    if (!is_on_map(lev, col, row)) return 0;
+
     if (!target_uints[pkt.Position-1]->select_unit(num, lev, col, row)) {
         error("can't select remote unit");
         return 0;
@@ -1146,10 +1219,17 @@ void Net::send_finish_planner()
 
 int Net::recv_finish_planner()
 {
-    target_uints[pkt.Position-1]->START = 1;
     int CNF;
     pkt >> CNF;
 
+    // Too late, this happens when both players press START at the same time
+    if (MODE != PLANNER) return 0;
+
+    // The match can only start with soldiers on both sides
+    if (CNF && (!valid_PLAYERDATA(pd1) || !valid_PLAYERDATA(pd2)))
+        return error("unit data");
+
+    target_uints[pkt.Position-1]->START = 1;
     if (CNF) {
         FINISH_PLANNER = 1;
     }
@@ -1179,10 +1259,15 @@ int Net::recv_unit_data_size()
     // ?? gettext
     if (size == 0) { //begin send
         memset(pd_remote, 0, sizeof(PLAYERDATA));
+        remote.SEND = 0;
         g_console->printf("%s", "pd recv begin");
     } else { //end send
         //info->printstr("pd recv end\n");
         pd_remote->size = size;
+        if (!valid_PLAYERDATA(*pd_remote)) {
+            pd_remote->size = 0;
+            return error("unit data");
+        }
         g_console->printf("pd recv end. size %d", (int)pd_remote->size);
         remote.SEND = 1;
     }
@@ -1217,23 +1302,29 @@ int Net::recv_unit_data()
     pkt >> str_md;
     pkt >> str_id;
     
-    if ((int)str_md.size() != (int)sizeof(MANDATA) || (int)str_id.size() != (int)sizeof(ITEMDATA)) {
-        error("invalid unit data packet");
-        return 0;
-    }
-    
-    if (num > 19) {
-        error("PD num > 19");
-        return 0;
-    }
-
     pd_remote->lev[num] = lev;
     pd_remote->col[num] = col;
     pd_remote->row[num] = row;
     memcpy(&pd_remote->md[num], str_md.data(), sizeof(MANDATA));
     memcpy(&pd_remote->id[num], str_id.data(), sizeof(ITEMDATA));
 
+    // Everything is checked together at the end
+    remote.SEND = 0;
+
     return 1;
+}
+
+/**
+ * Return to the server chat, because the match cannot be played on this computer
+ */
+void Net::leave_planner(const std::string &reason)
+{
+    log("%s\n", reason.c_str());
+    MouseRange temp_mouse_range(0, 0, SCREEN_W - 1, SCREEN_H - 1);
+    alert(reason.c_str(), "Don't have it installed", "", _("OK"), NULL, 0, 0);
+    send_quit();
+    SEND = 0;
+    FINISH_PLANNER = 1;
 }
 
 void Net::send_map_data(GEODATA *gd)
@@ -1251,25 +1342,24 @@ void Net::send_map_data(GEODATA *gd)
 
 int Net::recv_map_data()
 {
+    GEODATA gd;
+    memset(&gd, 0, sizeof(gd));
     std::string map_name;
     std::string map_data;
     pkt >> map_name;
-    pkt >> mapdata.x_size;
-    pkt >> mapdata.y_size;
-    pkt >> mapdata.z_size;
+    pkt >> gd.x_size;
+    pkt >> gd.y_size;
+    pkt >> gd.z_size;
     pkt >> map_data;
-    ASSERT((int)map_data.size() == mapdata.x_size * mapdata.y_size);
-    ASSERT((int)map_data.size() <= (int)sizeof(mapdata.mapdata));
-    if ((int)map_data.size() > (int)sizeof(mapdata.mapdata)) return 0;
-    memcpy(&mapdata.mapdata, map_data.data(), map_data.size());
-    mapdata.terrain = terrain_set->get_terrain_id(map_name);
-    if (mapdata.terrain < 0) {
-        // TODO: In getreplay mode we need to just return to the server chat
-        display_error_message(
-            "Received request to set '" + map_name + "' terrain from the remote player\n"
-            "Don't have it installed");
+    memcpy(&gd.mapdata, map_data.data(), map_data.size());
+    gd.terrain = terrain_set->get_terrain_id(map_name);
+    if (gd.terrain < 0) {
+        leave_planner("Received request to set '" + map_name + "' terrain from the remote player");
+        return 0;
     }
+    if (!Map::valid_GEODATA(&gd)) return error("map data");
 
+    mapdata = gd;
     mapdata.load_game = 77;
     scenario->new_coords();
     return 1;
@@ -1436,11 +1526,8 @@ int Net::recv_equipment_choice()
     if (!set_current_equipment_name(data.c_str()) && data != "") {
         // We are in a trouble, remote client thinks
         // that we can use this weaponset but we don't
-        //
-        // TODO: In getreplay mode we need to just return to the server chat
-        display_error_message(
-            "Received request to set '" + data + "' weapon set from the remote player\n"
-            "Don't have it installed");
+        leave_planner("Received request to set '" + data + "' weapon set from the remote player");
+        return 0;
     }
 
     local.SEND = local.START = remote.SEND = remote.START = 0;
@@ -1547,11 +1634,6 @@ int Net::recv_options()
     pkt >> scenario_type;
     pkt >> index;
     
-    if (!scenario->check_options_range(scenario_type, index)) {
-        ASSERT(false);
-        return 0;
-    }
-           
     pkt >> scenario->options[scenario_type][index]->value;
 
     if (scenario->options[scenario_type][index]->type != OPT_HIDDEN)
@@ -1589,7 +1671,7 @@ int Net::recv_panic()
     pkt >> action;
 
     Soldier *ss = findman(NID);
-    if (ss != NULL) {
+    if (ss != NULL && is_turn_of_sender()) {
         SEND = 0;
         ss->panic(action);
         SEND = 1;
@@ -1679,6 +1761,7 @@ int Net::recv_recovery_stop()
     g_game_receiving = 0;
     CHANGE = 1;
     g_fast_forward = 0;
+    if (!GAMELOOP) return 0; // still in the mission planner
     if ( (turn%2 && HOST) || (!(turn%2) && !HOST))
         MODE = WATCH;
     else

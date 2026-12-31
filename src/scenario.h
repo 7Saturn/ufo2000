@@ -170,10 +170,6 @@ public:
     }
 
     Option          *options[SCENARIO_NUMBER][3];
-    bool            check_options_range(int scenario_type, int index)
-    {
-        return (scenario_type >= 0 && scenario_type < SCENARIO_NUMBER && index >= 0 && index < 3);
-    }
     
     int             type;
     DeployType      deploy_type[2]; // specifies the deployment areas for the squads.
