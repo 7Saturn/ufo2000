@@ -43,12 +43,7 @@ for use in the game though.
 
    If you compile the libraries yourself, build static versions of them,
    because the exe files are linked statically. You need the same libraries
-   as for Linux/Unix (see below). The game (but not the server) also needs:
-
-   HawkNL network library version 1.68 or 1.7
-     can be found at https://github.com/dfyx/HawkNL
-     (version 1.7 does not install its file include/hawklib.h, so copy it to
-     the directory where nl.h has been installed)
+   as for Linux/Unix (see below).
 
    After you have all the libraries installed, unpack archive with
    the sources of the game, enter the directory that will be created 

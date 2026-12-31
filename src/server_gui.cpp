@@ -259,32 +259,6 @@ void lobby_init_mouse()
 
 //////////////////////////////////////////////////////////////////////////////
 
-#ifdef HAVE_HAWKNL
-
-class initHawkNL
-{
-public:
-    initHawkNL()
-    { 
-        if (!nlInit() || !nlSelectNetwork(NL_IP)) {
-            display_error_message("HawkNL library failed to init");
-            exit(1);
-        }
-        nlEnable(NL_SOCKET_STATS);
-    }
-    ~initHawkNL()
-    {
-        nlShutdown();
-    }
-};
-
-//! Automatically init HawkNL on start and close on exit
-static initHawkNL HawkNL;
-
-#endif
-
-//////////////////////////////////////////////////////////////////////////////
-
 /**
  * Calculate a color to use for chat-messages,
  * use login-name as key
@@ -489,7 +463,7 @@ int connect_internet_server()
 
     while (true)
     {
-        NLuint id;
+        unsigned int id;
         std::string packet;
         int res = server->recv_packet(id, packet);
         if (res == -1) {

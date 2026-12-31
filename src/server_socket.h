@@ -26,18 +26,31 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 /**
  * @file
- * TCP connections of the server. None of these functions waits for the other
- * side, because the server has only one thread. If it had to wait for a single
+ * TCP connections of the server and the client. Only tcp_connect() waits for the
+ * other side. The server has only one thread, so if it had to wait for a single
  * client, it would stand still for all of them.
  */
 
 /**
+ * The reason if one of the following functions has just returned -1. It is empty
+ * if this is nothing unusual, for example if the other side has disconnected.
+ */
+const std::string &tcp_error();
+
+/**
  * Open a port on all network interfaces and listen for new connections
  *
- * @param error_message  the reason if the port could not be opened
- * @return               socket for tcp_accept(), or -1 if it failed
+ * @return  socket for tcp_accept(), or -1 if it failed
  */
-int tcp_listen(int port, std::string &error_message);
+int tcp_listen(int port);
+
+/**
+ * Connect to a server, and wait up to 10 seconds until this is done
+ *
+ * @param host  name or IP address
+ * @return      socket of the connection, or -1 if it failed
+ */
+int tcp_connect(const std::string &host, int port);
 
 /**
  * Accept a new connection

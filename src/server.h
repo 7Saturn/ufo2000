@@ -8,14 +8,6 @@
 #include <string>
 #include <map>
 #include <set>
-#ifdef HAVE_HAWKNL
-#include <nl.h>
-#else
-/* TODO: drop the use of any HawkNL types later */
-typedef int NLsocket;
-typedef unsigned int NLuint;
-typedef signed int NLint;
-#endif
 
 // Maximum number of authenticated users allowed on server
 #define PLAYERS_COUNT_LIMIT g_srv_players_count_limit
@@ -49,20 +41,27 @@ class ClientServer
 {
     std::string m_stream;
     std::string m_stream_out;
-    NLsocket    m_socket;
+    int         m_socket;
+
+    bool open_http_tunnel(
+        const std::string &host,
+        const std::string &proxy_login,
+        std::string &error_message);
+    bool read_from_socket();
 public:
+    ClientServer() : m_socket(-1) { }
     virtual ~ClientServer();
     bool connect(
         const std::string &host,
         const std::string &proxy,
         const std::string &proxy_login,
         std::string &error_message);
-    bool send_packet(NLuint id, const std::string &packet);
-    bool send_packet(NLuint id, const std::map<std::string, std::string> &packet);
+    bool send_packet(unsigned int id, const std::string &packet);
+    bool send_packet(unsigned int id, const std::map<std::string, std::string> &packet);
     bool send_delayed_packet();
     bool flush_sent_packets();
-    int recv_packet(NLuint &id, std::string &packet);
-    int wait_packet(NLuint &id, std::string &buffer);
+    int recv_packet(unsigned int &id, std::string &packet);
+    int wait_packet(unsigned int &id, std::string &buffer);
 };
 
 #ifdef ENABLE_UFO2K_SERVER
@@ -88,7 +87,7 @@ protected:
     std::string     m_name;
     std::string     m_stream;
     std::string     m_stream_out;
-    NLsocket        m_socket;
+    int             m_socket;
     bool            m_error;
     ServerDispatch *m_server;
 
@@ -110,18 +109,18 @@ protected:
     int check_connection();
 
 public:
-    ServerClient(ServerDispatch *server, NLsocket socket);
+    ServerClient(ServerDispatch *server, int socket);
     virtual ~ServerClient();
 //  This function sends a data packet to the specified recipient
-    bool send_packet_back(NLuint id, const std::string &packet);
+    bool send_packet_back(unsigned int id, const std::string &packet);
 //  This function sends a packet to all users
-    bool send_packet_all(NLuint id, const std::string &packet);
+    bool send_packet_all(unsigned int id, const std::string &packet);
 //  This function sends a packet to the opponent of this user
-    bool send_packet_opponent(NLuint id, const std::string &packet);
+    bool send_packet_opponent(unsigned int id, const std::string &packet);
 
 //  Function that handles packets received from this client. If it returns false,
 //  the packet has to wait for the next round (or there was an error)
-    virtual bool recv_packet(NLuint id, const std::string &packet) = 0;
+    virtual bool recv_packet(unsigned int id, const std::string &packet) = 0;
 };
 
 /**
@@ -133,9 +132,9 @@ class ServerDispatch
 {
 public:
     friend class ServerClient;
-    std::map<NLsocket, ServerClient *>    m_clients_by_socket;
+    std::map<int, ServerClient *>         m_clients_by_socket;
     std::map<std::string, ServerClient *> m_clients_by_name;
-    NLsocket                              m_socket;
+    int                                   m_socket;
 
     double                                m_connection_time;
     unsigned long                         m_traffic_in;
@@ -151,15 +150,15 @@ public:
     unsigned long CountConnections(const std::string &address, bool only_users);
     bool CheckAddressLimits(const std::string &address);
     bool CloseOldestConnection();
-    void RejectConnection(NLsocket socket, const std::string &address, const char *reason);
+    void RejectConnection(int socket, const std::string &address, const char *reason);
     void HandleNewConnections();
     void HandleClient(ServerClient *client);
-    bool HandleSocket(NLsocket socket);
+    bool HandleSocket(int socket);
 public:
-    void Run(NLsocket sock);
+    void Run(int sock);
     virtual ~ServerDispatch() {}
 //  A function that is called when a new client wants to connect
-    virtual ServerClient *CreateServerClient(NLsocket socket);
+    virtual ServerClient *CreateServerClient(int socket);
     virtual void MakeHtmlReport(std::string &html_body);
 };
 

@@ -36,8 +36,10 @@ typedef int socklen_t;
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <netdb.h>
 #include <sys/types.h>
 #include <sys/time.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -53,11 +55,25 @@ typedef int socklen_t;
 #endif
 
 #include "server_socket.h"
-#include "server_config.h"
+
+static std::string g_tcp_error;
+
+const std::string &tcp_error()
+{
+    return g_tcp_error;
+}
 
 static std::string error_text(int error)
 {
 #ifdef WIN32
+//  Windows has these messages only in the language of the user
+    switch (error) {
+        case WSAEADDRINUSE: return "Address already in use";
+        case WSAECONNREFUSED: return "Connection refused";
+        case WSAENETUNREACH: return "Network is unreachable";
+        case WSAEHOSTUNREACH: return "No route to host";
+        case WSAETIMEDOUT: return "Connection timed out";
+    }
     char buffer[64];
     sprintf(buffer, "Winsock error %d", error);
     return buffer;
@@ -86,16 +102,27 @@ static bool set_nonblocking(int socket)
 #endif
 }
 
-int tcp_listen(int port, std::string &error_message)
+//! Windows does not provide any network functions before this
+static bool start_network()
 {
 #ifdef WIN32
-    WSADATA data;
-    int error = WSAStartup(MAKEWORD(2, 2), &data);
-    if (error != 0) {
-        error_message = error_text(error);
-        return -1;
+    static bool started = false;
+    if (!started) {
+        WSADATA data;
+        int error = WSAStartup(MAKEWORD(2, 2), &data);
+        if (error != 0) {
+            g_tcp_error = error_text(error);
+            return false;
+        }
+        started = true;
     }
 #endif
+    return true;
+}
+
+int tcp_listen(int port)
+{
+    if (!start_network()) return -1;
 
     struct sockaddr_in address;
     memset(&address, 0, sizeof(address));
@@ -111,15 +138,81 @@ int tcp_listen(int port, std::string &error_message)
         return listen_socket;
     }
 
-    error_message = error_text(LAST_SOCKET_ERROR);
+    g_tcp_error = error_text(LAST_SOCKET_ERROR);
     if (listen_socket != -1) tcp_close(listen_socket);
+    return -1;
+}
+
+//! Time in milliseconds until tcp_connect() gives up
+#define CONNECT_TIMEOUT 10000
+
+/**
+ * Wait until a new connection is established
+ *
+ * @return  0, or the error code if it failed
+ */
+static int wait_for_connection(int new_socket)
+{
+    double end = get_time() + CONNECT_TIMEOUT;
+
+    while (get_time() < end) {
+        fd_set connected, failed;
+        FD_ZERO(&connected);
+        FD_ZERO(&failed);
+        FD_SET(new_socket, &connected);
+        FD_SET(new_socket, &failed);
+
+        struct timeval timeout;
+        timeout.tv_sec = 0;
+        timeout.tv_usec = 100000;
+
+        int result = select(new_socket + 1, NULL, &connected, &failed, &timeout);
+        if (result > 0) {
+            int error = 0;
+            socklen_t length = sizeof(error);
+            getsockopt(new_socket, SOL_SOCKET, SO_ERROR, (char *)&error, &length);
+            return error;
+        }
+        if (result == -1 && !try_again_later(LAST_SOCKET_ERROR)) return LAST_SOCKET_ERROR;
+    }
+    return ERROR_CODE(ETIMEDOUT);
+}
+
+int tcp_connect(const std::string &host, int port)
+{
+    if (!start_network()) return -1;
+
+    struct hostent *entry = gethostbyname(host.c_str());
+    if (entry == NULL || entry->h_addrtype != AF_INET) {
+        g_tcp_error = "Unknown host " + host;
+        return -1;
+    }
+
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    memcpy(&address.sin_addr, entry->h_addr_list[0], sizeof(address.sin_addr));
+    address.sin_port = htons((unsigned short)port);
+
+    int new_socket = (int)socket(AF_INET, SOCK_STREAM, 0);
+    int error = 0;
+    if (new_socket == -1 || !set_nonblocking(new_socket)) {
+        error = LAST_SOCKET_ERROR;
+    }
+    else if (connect(new_socket, (struct sockaddr *)&address, sizeof(address)) == -1) {
+        error = LAST_SOCKET_ERROR;
+        if (try_again_later(error) || error == ERROR_CODE(EINPROGRESS))
+            error = wait_for_connection(new_socket);
+    }
+    if (error == 0) return new_socket;
+
+    g_tcp_error = error_text(error);
+    if (new_socket != -1) tcp_close(new_socket);
     return -1;
 }
 
 int tcp_accept(int listen_socket, std::string &address)
 {
-    static int last_error = 0;
-
     struct sockaddr_in remote;
     int new_socket, error;
 
@@ -132,18 +225,12 @@ int tcp_accept(int listen_socket, std::string &address)
         (error == ERROR_CODE(ECONNABORTED) || error == ERROR_CODE(ECONNRESET)));
 
     if (new_socket == -1) {
-        if (try_again_later(error)) return -1;
-
-    //  For example, too many open files. Do not repeat this message all the time
-        if (error != last_error)
-            server_log("can not accept a new connection: %s\n", error_text(error).c_str());
-        last_error = error;
+        g_tcp_error = try_again_later(error) ? "" : error_text(error);
         return -1;
     }
-    last_error = 0;
 
     if (!set_nonblocking(new_socket)) {
-        server_log("can not configure a new connection: %s\n", error_text(LAST_SOCKET_ERROR).c_str());
+        g_tcp_error = error_text(LAST_SOCKET_ERROR);
         tcp_close(new_socket);
         return -1;
     }
@@ -161,13 +248,14 @@ int tcp_read(int socket, char *buffer, size_t size)
     int received = recv(socket, buffer, size, 0);
     if (received > 0) return received;
 
-//  The other side has closed the connection
-    if (received == 0) return -1;
-
     int error = LAST_SOCKET_ERROR;
-    if (try_again_later(error)) return 0;
-    if (error != ERROR_CODE(ECONNRESET))
-        server_log("connection lost: %s\n", error_text(error).c_str());
+    if (received == -1 && try_again_later(error)) return 0;
+
+//  In the first two cases, the other side has closed the connection
+    if (received == 0 || error == ERROR_CODE(ECONNRESET))
+        g_tcp_error = "";
+    else
+        g_tcp_error = error_text(error);
     return -1;
 }
 
@@ -179,7 +267,11 @@ int tcp_write(int socket, const char *data, size_t size)
 
     int sent = send(socket, data, size, MSG_NOSIGNAL);
     if (sent >= 0) return sent;
-    return try_again_later(LAST_SOCKET_ERROR) ? 0 : -1;
+
+    int error = LAST_SOCKET_ERROR;
+    if (try_again_later(error)) return 0;
+    g_tcp_error = error_text(error);
+    return -1;
 }
 
 //! Number of checks without an answer until the connection is lost, it is always 10 on Windows

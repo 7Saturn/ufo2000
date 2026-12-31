@@ -220,8 +220,8 @@ int Net::recv(std::string &pkt)
             packet_recv_hotseat(pkt);
             return pkt.size();
         case GAME_TYPE_INTERNET_SERVER:
-            NLuint id;
-            if (!m_internet_server->recv_packet(id, pkt) || id != SRV_GAME_PACKET) {
+            unsigned int id;
+            if (m_internet_server->recv_packet(id, pkt) <= 0 || id != SRV_GAME_PACKET) {
                 pkt = "";
                 return 0;
             } else {
