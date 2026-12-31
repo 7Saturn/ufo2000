@@ -189,6 +189,11 @@ void ServerDispatch::MakeHtmlReport(std::string &html_body)
 //! The same during a match, which should survive a short network failure
 #define MATCH_TIMEOUT 120
 
+void ServerDispatch::SaveChanges(int busy_timeout)
+{
+    Server_Game_UFO::SaveChanges(busy_timeout);
+}
+
 ServerClient *ServerDispatch::CreateServerClient(int socket)
 {
     tcp_set_timeout(socket, LOBBY_TIMEOUT);
@@ -319,16 +324,31 @@ void ServerClientUfo::send_more_data()
         sqlite3::reader reader = db_conn.executereader("select command, packet_type, id "
             "from ufo2000_game_packets where game=%ld and id>%ld order by id;",
             match.game_id, match.last_packet);
+        bool in_database = true;
 
         for (int i = 0; i < STORED_PACKETS_PER_ROUND_LIMIT && size < PACKET_SIZE_LIMIT; i++) {
-            if (!reader.read()) {
-                match.complete = true;
-                break;
-            }
-            match.last_packet = reader.getint32(2);
-            if (reader.getint32(1) != SRV_GAME_PACKET) continue;
+            std::string packet;
+            int packet_type;
 
-            std::string packet = reader.getstring(0);
+            if (in_database) in_database = reader.read();
+            if (in_database) {
+                packet = reader.getstring(0);
+                packet_type = reader.getint32(1);
+                match.last_packet = reader.getint32(2);
+            } else {
+            //  If the database does not work, the last packets are only in memory
+                const Server_Game_UFO::Packet *unsaved_packet =
+                    Server_Game_UFO::GetUnsavedPacket(match.game_id, match.last_packet);
+                if (unsaved_packet == NULL) {
+                    match.complete = true;
+                    break;
+                }
+                packet = unsaved_packet->data;
+                packet_type = unsaved_packet->type;
+                match.last_packet = unsaved_packet->id;
+            }
+            if (packet_type != SRV_GAME_PACKET) continue;
+
             bool is_start = (packet == "START");
             if (!is_start || !match.started) {
                 send_packet_back(SRV_GAME_PACKET, packet);
@@ -399,14 +419,19 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
         std::string param, val;
         split_with_colon(packet, param, val);
 
-        sqlite3::command sql_cmd(db_conn, "\
-        insert into ufo2000_debug_packets\
-        (game, id, sender, time, param, value, session) values \
-        (null, null, null, julianday('now'), ?, ?, ?);");
-        sql_cmd.parameters.push_back(sqlite3::parameter(1, param.c_str(), param.size()));
-        sql_cmd.parameters.push_back(sqlite3::parameter(2, val.c_str(), val.size()));
-        sql_cmd.parameters.push_back(sqlite3::parameter(3, (long long int) session_id));
-        sql_cmd.executenonquery();
+        try {
+            sqlite3::command sql_cmd(db_conn, "\
+            insert into ufo2000_debug_packets\
+            (game, id, sender, time, param, value, session) values \
+            (null, null, null, julianday('now'), ?, ?, ?);");
+            sql_cmd.parameters.push_back(sqlite3::parameter(1, param.c_str(), param.size()));
+            sql_cmd.parameters.push_back(sqlite3::parameter(2, val.c_str(), val.size()));
+            sql_cmd.parameters.push_back(sqlite3::parameter(3, (long long int) session_id));
+            sql_cmd.executenonquery();
+        }
+        catch(std::exception &ex) {
+            LOG_EXCEPTION(ex.what());
+        }
         }
     }
 
@@ -457,20 +482,29 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
             }
             
             int validate_user_result = validate_user(login, password);
-            if (validate_user_result < 0) {
+            if (validate_user_result == -2) {
+                server_log("login failed: the database does not work\n");
+                send_packet_back(SRV_FAIL, "Login failed (database error), please try it again later");
+                m_error = true;
+                break;
+            } else if (validate_user_result < 0) {
                 server_log("login failed: invalid password\n");
                 send_packet_back(SRV_FAIL, "Login failed (invalid password)");
                 m_error = true;
                 break;
             } else if (validate_user_result == 0) {
-                if (password.size() >= 6 && add_user(login, password)) {
-                    server_log("successful registration: %s:%s\n", login.c_str(), password.c_str());
-                } else {
+                if (password.size() < 6) {
                     server_log("registration failed: password is too short\n");
                     send_packet_back(SRV_FAIL, "Registration failed (password is too short)");
                     m_error = true;
                     break;
+                } else if (!add_user(login, password)) {
+                    server_log("registration failed: the database does not work\n");
+                    send_packet_back(SRV_FAIL, "Registration failed (database error), please try it again later");
+                    m_error = true;
+                    break;
                 }
+                server_log("successful registration: %s:%s\n", login.c_str(), password.c_str());
             }
 
             // The user may be back before the server has noticed that the old connection is lost
@@ -524,14 +558,13 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 values \
                 (%d, '%q', julianday('now'), '%q', '%q', '%q');", session_id, login.c_str(), 
                 packet_properties["realm"].c_str(), packet_properties["system"].c_str(), packet_properties["version"].c_str());
+                db_conn.executenonquery("update ufo2000_users set last_login=julianday('now') where name='%q'",
+                    login.c_str());
             } catch(std::exception &ex) {
                 LOG_EXCEPTION(ex.what());
             }
 
             server_log("login ok\n");
-
-            db_conn.executenonquery("update ufo2000_users set last_login=julianday('now') where name='%q'", 
-                login.c_str());
 
             m_name = login;
             send_packet_back(SRV_OK, "login ok");
@@ -671,13 +704,21 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
             break;
         }
         case SRV_GAME_CONTINUE_REQUEST: {
-            long int game_id = db_conn.executeint32("select max(game) from ufo2000_game_players where player='%q';", m_name.c_str());
+            long int game_id, seen_packet;
+            try {
+                game_id = db_conn.executeint32("select max(game) from ufo2000_game_players where player='%q';", m_name.c_str());
+                seen_packet = db_conn.executeint32("select last_sended_packet from ufo2000_game_players where player='%q' and game=%ld;", m_name.c_str(), game_id);
+            }
+            catch(std::exception &ex) {
+                LOG_EXCEPTION(ex.what());
+                send_packet_back(SRV_MESSAGE, "server: The match can not be continued at the moment, please try it again later");
+                break;
+            }
             if (is_repeated_request(game_id, false)) break;
 
             debug_game_id = game_id;
             if (game_id > 0 && Server_Game_UFO::ActivatePlayer(game_id, this)) {
                 tcp_set_timeout(m_socket, MATCH_TIMEOUT);
-                long int seen_packet = db_conn.executeint32("select last_sended_packet from ufo2000_game_players where player='%q' and game=%ld;", m_name.c_str(), game_id);
                 send_packet_back(SRV_GAME_RECOVERY_START, position == 1 ? "1" : "2");
                 start_sending_match(game_id, false, seen_packet);
             }
@@ -708,17 +749,19 @@ bool ServerClientUfo::add_user(const std::string &login, const std::string &pass
     try {
         db_conn.executenonquery("insert into ufo2000_users(name,password) values('%q','%q');", 
             login.c_str(), ufo2000_get_password_hash(password).c_str());
+        return true;
     }
     catch(std::exception &ex) {
         LOG_EXCEPTION(ex.what());
     }
-    return true;
+    return false;
 }
 
 /**
  * @return  0 - not registered\n
  *          1 - password valid\n
- *         -1 - password invalid
+ *         -1 - password invalid\n
+ *         -2 - the database does not work
  */
 int ServerClientUfo::validate_user(const std::string &username, const std::string &password)
 {
@@ -730,11 +773,12 @@ int ServerClientUfo::validate_user(const std::string &username, const std::strin
         // Support for legacy clients that send passwords as clear text - calculate hash twice
         if (db_conn.executeint32("select count(*) from ufo2000_users where name='%q' and password='%q';", 
             username.c_str(), ufo2000_get_password_hash(ufo2000_get_password_hash(password)).c_str())) return 1;
+        return -1;
     }
     catch(std::exception &ex) {
         LOG_EXCEPTION(ex.what());
     }
-    return -1;
+    return -2;
 }
 
 #else

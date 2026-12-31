@@ -38,6 +38,14 @@ int _sqlite3_busy_timeout(void *db, int ms) {
     return sqlite3_busy_timeout((sqlite3*)db, ms);
 }
 
+int _sqlite3_busy_handler(void *db, int (*handler)(void *, int), void *arg) {
+    return sqlite3_busy_handler((sqlite3*)db, handler, arg);
+}
+
+int _sqlite3_get_autocommit(void *db) {
+    return sqlite3_get_autocommit((sqlite3*)db);
+}
+
 int _sqlite3_close(void *db) {
     return sqlite3_close((sqlite3*)db);
 }
@@ -121,6 +129,10 @@ __int64 _sqlite3_last_insert_rowid(void *db) {
 
 int _sqlite3_changes(void *db) {
     return sqlite3_changes((sqlite3*)db);
+}
+
+int _sqlite3_total_changes(void *db) {
+    return sqlite3_total_changes((sqlite3*)db);
 }
 
 char *_sqlite3_vmprintf(const char *fmt, va_list val) {

@@ -49,6 +49,12 @@ namespace sqlite3 {
         void open(const char *db, int busy_timeout = 0);
         void close();
         void setbusytimeout(int ms);
+        // The function decides what to do if the database is locked, see sqlite3_busy_handler()
+        void setbusyhandler(int (*handler)(void *arg, int count));
+        // SQLite cancels a transaction after some errors, for example if the disk is full
+        bool intransaction() const;
+        // Number of all rows that have been changed since the database was opened
+        int totalchanges() const;
 
         __int64 insertid() const;
 

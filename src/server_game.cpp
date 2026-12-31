@@ -30,10 +30,15 @@ std::map<long int, Server_Game_UFO *> Server_Game_UFO::active_games;
 long int Server_Game_UFO::CreateGame(std::string playername1,std::string playername2)
 {
 //    sqlite3::connection db_conn(DB_FILENAME);
+    CheckTransaction();
     try {
+        long int game_id;
         db_conn.executenonquery("savepoint create_game;");
-        db_conn.executenonquery("update ufo2000_sequences set seq_val=seq_val+1 where name='ufo2000_games';");
-        long int game_id = db_conn.executeint32("select seq_val from ufo2000_sequences where name='ufo2000_games';");
+        do {
+            db_conn.executenonquery("update ufo2000_sequences set seq_val=seq_val+1 where name='ufo2000_games';");
+            game_id = db_conn.executeint32("select seq_val from ufo2000_sequences where name='ufo2000_games';");
+        // The number is still in use if a running match got lost in the database
+        } while (active_games.find(game_id) != active_games.end());
         db_conn.executenonquery("\
             insert into ufo2000_games\
             (id, last_received_packed, is_finished, errors, result) \
@@ -50,13 +55,18 @@ long int Server_Game_UFO::CreateGame(std::string playername1,std::string playern
             values\
             (%d, '%q', 0, 2);", game_id, playername2.c_str());
         db_conn.executenonquery("release create_game;");
-        return game_id;
+
+        // The packets of a match are useless without the information who has played it, so
+        // the players can not start if this can not be saved
+        return Commit(0) == CHANGES_LOST ? 0 : game_id;
     }
     catch(std::exception &ex) {
         LOG_EXCEPTION(ex.what());
     }
 
-    // Do not leave an incomplete match in the database
+    // Do not leave an incomplete match in the database. Without a transaction, SQLite has
+    // already cancelled everything
+    if (!db_conn.intransaction()) return 0;
     try {
         db_conn.executenonquery("rollback to create_game;");
         db_conn.executenonquery("release create_game;");
@@ -75,7 +85,9 @@ bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
     player->stop_sending_match();
 
     int position = 0;
+    long int last_packet = 0;
     try {
+        last_packet = db_conn.executeint32("select max(id) from ufo2000_game_packets where game=%d;", game_id);
         position = db_conn.executeint32(
         "select position from ufo2000_game_players where game=%d and player='%q';",
         game_id,player->m_name.c_str());
@@ -89,7 +101,7 @@ bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
     }
 
     if (active_games.find(game_id) == active_games.end()) {
-        active_games[game_id]=new Server_Game_UFO(game_id);
+        active_games[game_id]=new Server_Game_UFO(game_id, last_packet);
         server_log("Game %d activated.\n", game_id);
     }
     player->position = position;
@@ -100,22 +112,67 @@ bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
 
 void Server_Game_UFO::DeactivatePlayer(ServerClientUfo* player)
 {
+    // If both players have left, Commit() removes the match as soon as everything is saved
     player->game->players[player->position - 1] = NULL;
-    if(!player->game->players[0] && !player->game->players[1])
-    {
-        active_games.erase(player->game->game_id);
-        server_log("Game %d deactivated.\n",player->game->game_id);
-        delete player->game;
-    }
     player->game = NULL;
 }
 
+/**
+ * Check if SQLite has cancelled the transaction because of an error. In this case, all
+ * packets since the last commit have to be written again.
+ */
+void Server_Game_UFO::CheckTransaction()
+{
+    if (db_conn.intransaction()) return;
 
-void Server_Game_UFO::PacketToServer(ServerClientUfo* sender, int packet_type, const std::string &packet) {
+    std::map<long int, Server_Game_UFO *>::iterator it;
+    for (it = active_games.begin(); it != active_games.end(); it++)
+        it->second->m_written = 0;
+    begin_changes();
+}
+
+/**
+ * Write all new packets to the database. If this is not possible at the moment, they stay
+ * in memory, so that SaveChanges() can try it again.
+ */
+void Server_Game_UFO::WritePackets()
+{
+    CheckTransaction();
+
+    try {
+        while (m_written < m_packets.size() && db_conn.intransaction()) {
+            const Packet &packet = m_packets[m_written];
+
+            sqlite3::command sql_cmd(db_conn, "\
+                insert or replace into ufo2000_game_packets\
+                (game, id, sender, time, command, packet_type, session) values \
+                (?, ?, ?, julianday('now'), ?, ?, ?);");
+            sql_cmd.parameters.push_back(sqlite3::parameter(1, (long long int)game_id));
+            sql_cmd.parameters.push_back(sqlite3::parameter(2, (int)packet.id));
+            sql_cmd.parameters.push_back(sqlite3::parameter(3, packet.sender));
+            sql_cmd.parameters.push_back(sqlite3::parameter(4, (const void *)packet.data.data(), packet.data.size()));
+            sql_cmd.parameters.push_back(sqlite3::parameter(5, packet.type));
+            sql_cmd.parameters.push_back(sqlite3::parameter(6, (long long int)packet.session_id));
+            sql_cmd.executenonquery();
+            m_written++;
+
+            WriteDetails(packet);
+        }
+    }
+    catch(std::exception &ex) {
+        LOG_EXCEPTION(ex.what());
+    }
+}
+
+/**
+ * Write everything else that belongs to a packet, for example the result of the match
+ */
+void Server_Game_UFO::WriteDetails(const Packet &packet)
+{
     try {
         // TODO: require the results to be confirmed by both players before registering in the database
-        if (packet == "result:victory") {
-            if (sender->position == 1)
+        if (packet.data == "result:victory") {
+            if (packet.sender == 1)
                 db_conn.executenonquery("update ufo2000_games set is_finished='Y', result=1 where id=%d;",game_id);
             else
                 db_conn.executenonquery("update ufo2000_games set is_finished='Y', result=2 where id=%d;",game_id);
@@ -138,69 +195,152 @@ void Server_Game_UFO::PacketToServer(ServerClientUfo* sender, int packet_type, c
             db_conn.executenonquery("update ufo2000_users set elo_score=%f where name='%q';", looser_score + (k * (0 - looser_expected)), looser.c_str());
             db_conn.executenonquery("update ufo2000_users set defeats=defeats+1 where name='%q';", looser.c_str());
             db_conn.executenonquery("update ufo2000_users set victories=victories+1 where name='%q';", winner.c_str());
-        } else if (packet == "result:draw") {
+        } else if (packet.data == "result:draw") {
             db_conn.executenonquery("update ufo2000_games set is_finished='Y', result=3 where id=%d;",game_id);
             std::string p = db_conn.executestring("select p.player from ufo2000_games g,ufo2000_game_players p where g.id=%d and g.id=p.game and p.position=%d;", 
-                game_id, sender->position);
+                game_id, packet.sender);
             db_conn.executenonquery("update ufo2000_users set draws=draws+1 where name='%q';", p.c_str());
         }
 
-        if(strstr(packet.c_str(), "UFO2000 REVISION OF YOUR OPPONENT: ")) {
-            db_conn.executenonquery("update ufo2000_games set client_version='%q' where id=%d;",packet.c_str()+strlen("UFO2000 REVISION OF YOUR OPPONENT: "), game_id);
+        if(strstr(packet.data.c_str(), "UFO2000 REVISION OF YOUR OPPONENT: ")) {
+            db_conn.executenonquery("update ufo2000_games set client_version='%q' where id=%d;",packet.data.c_str()+strlen("UFO2000 REVISION OF YOUR OPPONENT: "), game_id);
         }
-        if(strstr(packet.c_str(), "crc error") || strstr(packet.c_str(), "assert")) {
-            db_conn.executenonquery("update ufo2000_games set error='%q' where id=%d;", packet.c_str(), game_id);
+        if(strstr(packet.data.c_str(), "crc error") || strstr(packet.data.c_str(), "assert")) {
+            db_conn.executenonquery("update ufo2000_games set error='%q' where id=%d;", packet.data.c_str(), game_id);
         }
     }
     catch(std::exception &ex) {
         LOG_EXCEPTION(ex.what());
     }
-    
+
     try {
-        db_conn.executenonquery("update ufo2000_games set last_received_packed=last_received_packed+1 where id=%d;",game_id);
-        long int last_received_packed = db_conn.executeint32("select last_received_packed from ufo2000_games where id=%d;",game_id);
-        db_conn.executenonquery("update ufo2000_game_players set last_sended_packet=%d where game=%d and player='%q';",
-            last_received_packed, game_id, sender->m_name.c_str());
+        db_conn.executenonquery("update ufo2000_games set last_received_packed=%d where id=%d;",
+            packet.id, game_id);
+        if (packet.delivered)
+            db_conn.executenonquery("update ufo2000_game_players set last_sended_packet=%d where game=%d;",
+                packet.id, game_id);
+        else
+            db_conn.executenonquery("update ufo2000_game_players set last_sended_packet=%d where game=%d and position=%d;",
+                packet.id, game_id, packet.sender);
 
-        sqlite3::command sql_cmd(db_conn, "\
-            insert into ufo2000_game_packets\
-            (game, id, sender, time, command, packet_type, session) values \
-            (?, ?, ?, julianday('now'), ?, ?, ?);");
-        sql_cmd.parameters.push_back(sqlite3::parameter(1, (long long int)game_id));
-        sql_cmd.parameters.push_back(sqlite3::parameter(2, (int)last_received_packed));
-        sql_cmd.parameters.push_back(sqlite3::parameter(3, (int)sender->position));
-        sql_cmd.parameters.push_back(sqlite3::parameter(4, (void*) packet.c_str(), packet.size()));
-        sql_cmd.parameters.push_back(sqlite3::parameter(5, (int)packet_type));
-        sql_cmd.parameters.push_back(sqlite3::parameter(6, (long long int)sender->session_id));
-        sql_cmd.executenonquery();
-
-        if (packet_type == SRV_DEBUG_MESSAGE) {
+        if (packet.type == SRV_DEBUG_MESSAGE) {
             std::string param, val;
-            split_with_colon(packet, param, val);
+            split_with_colon(packet.data, param, val);
 
             sqlite3::command sql_cmd(db_conn, "\
-            insert into ufo2000_debug_packets\
+            insert or replace into ufo2000_debug_packets\
             (game, id, sender, time, param, value, session) values \
             (?, ?, ?, julianday('now'), ?, ?, ?);");
             sql_cmd.parameters.push_back(sqlite3::parameter(1, (long long int)game_id));
-            sql_cmd.parameters.push_back(sqlite3::parameter(2, (int)last_received_packed));
-            sql_cmd.parameters.push_back(sqlite3::parameter(3, (int)sender->position));
+            sql_cmd.parameters.push_back(sqlite3::parameter(2, (int)packet.id));
+            sql_cmd.parameters.push_back(sqlite3::parameter(3, packet.sender));
             sql_cmd.parameters.push_back(sqlite3::parameter(4, param.c_str(), param.size()));
             sql_cmd.parameters.push_back(sqlite3::parameter(5, val.c_str(), val.size()));
-            sql_cmd.parameters.push_back(sqlite3::parameter(6, (long long int)sender->session_id));
+            sql_cmd.parameters.push_back(sqlite3::parameter(6, (long long int)packet.session_id));
             sql_cmd.executenonquery();
-        }
-
-        ServerClientUfo* recipient = players[2-sender->position];
-
-        // A player who is still receiving the stored packets will also get this one
-        if (packet_type == SRV_GAME_PACKET && recipient && !recipient->is_receiving_match(game_id)) {
-            recipient->send_packet_back(SRV_GAME_PACKET, packet);
-            db_conn.executenonquery("update ufo2000_game_players set last_sended_packet=%d where game=%d and player='%q';",
-            last_received_packed, game_id, recipient->m_name.c_str());
         }
     }
     catch(std::exception &ex) {
         LOG_EXCEPTION(ex.what());
+    }
+}
+
+//! Memory in bytes that is needed for a packet in addition to its data
+#define PACKET_COST 100
+
+//! Memory in bytes that a match can use for packets that are not saved yet. This is enough
+//! for several hours, even if the database does not work the whole time
+#define UNSAVED_PACKETS_LIMIT (32 * PACKET_SIZE_LIMIT)
+
+//! Maximum number of matches without players that are kept because they are not saved yet
+#define UNSAVED_GAMES_LIMIT 100
+
+/**
+ * Remove all packets from memory that have been written to the database
+ */
+void Server_Game_UFO::ForgetWrittenPackets()
+{
+    for (; m_written > 0; m_written--) {
+        m_packets_size -= PACKET_COST + m_packets.front().data.size();
+        m_packets.pop_front();
+    }
+}
+
+CommitResult Server_Game_UFO::Commit(int busy_timeout)
+{
+    CommitResult result = commit_changes(busy_timeout);
+    int unsaved_games = 0;
+
+    std::map<long int, Server_Game_UFO *>::iterator it = active_games.begin();
+    while (it != active_games.end()) {
+        Server_Game_UFO *game = it->second; it++;
+
+        if (result == CHANGES_SAVED) game->ForgetWrittenPackets();
+        if (result == CHANGES_LOST) game->m_written = 0;
+
+        // Both players have left the match. They can continue it later, but until it is
+        // saved, this is only possible as long as it stays in memory
+        if (!game->players[0] && !game->players[1] &&
+                (game->m_packets.empty() || ++unsaved_games > UNSAVED_GAMES_LIMIT)) {
+            server_log("Game %ld deactivated.\n", game->game_id);
+            active_games.erase(game->game_id);
+            delete game;
+        }
+    }
+    return result;
+}
+
+void Server_Game_UFO::SaveChanges(int busy_timeout)
+{
+    CheckTransaction();
+    // The server is about to stop, so this is the last chance to write the packets
+    if (busy_timeout > 0) db_conn.setbusytimeout(busy_timeout);
+
+    std::map<long int, Server_Game_UFO *>::iterator it;
+    for (it = active_games.begin(); it != active_games.end(); it++) {
+        it->second->WritePackets();
+        // Do not wait again for each of the other matches
+        if (it->second->m_written < it->second->m_packets.size()) db_conn.setbusytimeout(0);
+    }
+    Commit(busy_timeout);
+}
+
+const Server_Game_UFO::Packet *Server_Game_UFO::GetUnsavedPacket(long int game_id, long int previous_id)
+{
+    std::map<long int, Server_Game_UFO *>::iterator it = active_games.find(game_id);
+    if (it == active_games.end()) return NULL;
+
+    const std::deque<Packet> &packets = it->second->m_packets;
+    if (packets.empty() || packets.back().id <= previous_id) return NULL;
+    if (packets.front().id > previous_id) return &packets.front();
+    return &packets[previous_id + 1 - packets.front().id];
+}
+
+void Server_Game_UFO::PacketToServer(ServerClientUfo* sender, int packet_type, const std::string &packet)
+{
+    Packet new_packet;
+    new_packet.id         = ++m_last_packet;
+    new_packet.sender     = sender->position;
+    new_packet.delivered  = false;
+    new_packet.type       = packet_type;
+    new_packet.data       = packet;
+    new_packet.session_id = sender->session_id;
+
+    // The other player receives the packet immediately, no matter if it can be saved. Only a
+    // player who is still receiving the stored packets has to wait until it is his turn
+    ServerClientUfo* recipient = players[2-sender->position];
+    if (packet_type == SRV_GAME_PACKET && recipient && !recipient->is_receiving_match(game_id))
+        new_packet.delivered = recipient->send_packet_back(SRV_GAME_PACKET, packet);
+
+    // If the last packet could not be written, SaveChanges() tries it again later
+    bool can_write = (m_written == m_packets.size());
+    m_packets.push_back(new_packet);
+    m_packets_size += PACKET_COST + packet.size();
+    if (can_write) WritePackets();
+
+    if (m_packets_size > UNSAVED_PACKETS_LIMIT) {
+        server_log("too much unsaved data in match %ld, closing the connection of '%s'\n",
+            game_id, sender->m_name.c_str());
+        sender->m_error = true;
     }
 }

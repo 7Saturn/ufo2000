@@ -65,7 +65,7 @@ static unsigned int swap_bytes(unsigned int x)
  * @param start   start of the period, see get_time()
  * @param length  length of the period in milliseconds
  */
-static bool next_period(double &start, double length)
+bool next_period(double &start, double length)
 {
     double now = get_time();
     double elapsed = get_time_diff(start, now);
@@ -251,7 +251,15 @@ bool ServerDispatch::HandleSocket(int socket)
             return true;
         }
 
-        bool processed = client->recv_packet(id, packet);
+        bool processed = false;
+        try {
+            processed = client->recv_packet(id, packet);
+        }
+        catch(std::exception &ex) {
+        //  Nobody knows what is missing now, so it is better if this user starts again
+            LOG_EXCEPTION(ex.what());
+            client->m_error = true;
+        }
     //  The connection will be closed, so ignore everything after an error
         if (client->m_error) return true;
 
@@ -493,7 +501,7 @@ void ServerDispatch::Run(int sock)
     //  Save the changes about once per second. If the disk is slow, do it less often (at
     //  least once per minute), so that the players do not have to wait for it all the time
         if (next_period(save_time, save_interval)) {
-            commit_changes(0);
+            SaveChanges(0);
             double duration = get_time_diff(save_time, get_time());
             save_interval = 1000 + 10 * (duration < 6000 ? duration : 6000);
         }
