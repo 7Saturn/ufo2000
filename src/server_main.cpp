@@ -280,8 +280,12 @@ static std::string *find_config_file(int argc, char *argv[])
     exit(1);
 }
 
-// Create or upgrade the database, if it's not existed or outdated.
-void prepare_db()
+/**
+ * Open the database, and create or upgrade it if necessary
+ *
+ * @return  false if the database does not work
+ */
+static bool prepare_db()
 {
     static const char *update_db[] = {
         "CREATE TABLE ufo2000_users (name text primary key, password text, last_login date, victories integer default 0, draws integer default 0, defeats integer default 0, elo_score double default 1500);",
@@ -356,6 +360,18 @@ void prepare_db()
         "create index ufo2000_game_players_indx on ufo2000_game_players (player, game);"
     };
 
+    try {
+        db_conn.open(DB_FILENAME, DB_BUSY_TIMEOUT);
+        // Nobody could log in or play if it is not possible to change anything
+        db_conn.executenonquery("create table if not exists ufo2000_test (id integer);");
+        db_conn.executenonquery("drop table ufo2000_test;");
+    }
+    catch(std::exception &ex) {
+        server_log("Can not use the database %s: %s\n", DB_FILENAME, ex.what());
+        fprintf(stderr, "Can not use the database %s: %s\n", DB_FILENAME, ex.what());
+        return false;
+    }
+
     for (int i = 0; i < (int)(sizeof(update_db) / sizeof(update_db[0])); i++) {
         try {
             db_conn.executenonquery(update_db[i]);
@@ -365,6 +381,7 @@ void prepare_db()
         }
     }
     begin_changes();
+    return true;
 }
 
 int main(int argc, char *argv[])
@@ -399,7 +416,12 @@ int main(int argc, char *argv[])
 #endif
 
     set_signal_handlers();
-    prepare_db();
+    if (!prepare_db()) {
+#ifndef WIN32
+        remove_pid_file();
+#endif
+        return 1;
+    }
 
 	ServerDispatch *server = new ServerDispatch();
     server_log("server started\n");
