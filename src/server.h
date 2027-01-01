@@ -15,6 +15,10 @@
 #define CONNECTIONS_COUNT_LIMIT g_srv_connections_count_limit
 //! Maximum number of authenticated users with the same IP address (0 = no limit)
 #define CONNECTIONS_PER_IP_LIMIT g_srv_connections_per_ip_limit
+//! Maximum number of failed logins per hour with the same IP address (0 = no limit)
+#define FAILED_LOGINS_PER_IP_LIMIT g_srv_failed_logins_per_ip_limit
+//! Maximum number of new users per day with the same IP address (0 = no limit)
+#define NEW_USERS_PER_IP_LIMIT g_srv_new_users_per_ip_limit
 // Number of miliseconds for users to login (after this time the socket 
 // will be closed)
 #define LOGIN_TIME_LIMIT g_srv_login_time_limit

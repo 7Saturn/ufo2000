@@ -77,6 +77,14 @@ std::string ServerClientUfo::m_last_user_name = "";
 double      ServerClientUfo::m_last_user_disconnect_time = 0;
 int         ServerClientUfo::m_games_started = 0;
 
+//! Time in milliseconds
+#define ONE_HOUR (3600 * 1000.0)
+#define ONE_DAY  (24 * ONE_HOUR)
+
+ServerClientUfo::EventCounter ServerClientUfo::m_failed_logins(ONE_HOUR);
+ServerClientUfo::EventCounter ServerClientUfo::m_new_users(ONE_DAY);
+std::set<std::string> ServerClientUfo::m_known_users;
+
 static std::string time_to_string(double t)
 {
     char buffer[64];
@@ -234,12 +242,32 @@ void ServerClientUfo::logout()
             LOG_EXCEPTION(ex.what());
         }
 
+        remember_user();
+
         // Save the name and disconnect time of user
         m_last_user_name = m_name;
         m_last_user_disconnect_time = get_time();
 
         m_server->m_clients_by_name.erase(m_name);
     }
+}
+
+/**
+ * Check how long a client has to wait until it can send a new packet
+ *
+ * @return  time in milliseconds, 0 = it does not have to wait
+ */
+double ServerClientUfo::Traffic::get_waiting_time(double size, double limit, double rate)
+{
+    double now = get_time();
+    double elapsed = get_time_diff(m_time, now);
+    m_time = now;
+
+//  It is negative if somebody has set the clock back
+    if (elapsed > 0) m_amount -= rate * elapsed;
+    if (m_amount < 0) m_amount = 0;
+
+    return m_amount + size > limit ? (m_amount + size - limit) / rate : 0;
 }
 
 /**
@@ -252,17 +280,44 @@ void ServerClientUfo::logout()
  */
 bool ServerClientUfo::Traffic::check(double size, double limit, double rate)
 {
-    double now = get_time();
-    double elapsed = get_time_diff(m_time, now);
-    m_time = now;
-
-//  It is negative if somebody has set the clock back
-    if (elapsed > 0) m_amount -= rate * elapsed;
-    if (m_amount < 0) m_amount = 0;
-
-    if (m_amount + size > limit) return false;
+    if (get_waiting_time(size, limit, rate) > 0) return false;
     m_amount += size;
     return true;
+}
+
+/**
+ * Check if something has happened too often. It is possible several times at once, but
+ * after that, there has to be some time in between.
+ *
+ * @param key    there is a separate counter for each key, for example for each IP address
+ * @param limit  maximum number within the period, 0 = no limit
+ * @return       time in milliseconds until it is possible again, 0 = right now
+ */
+double ServerClientUfo::EventCounter::get_waiting_time(const std::string &key, unsigned long limit)
+{
+    std::map<std::string, Traffic>::iterator it = m_events.find(key);
+    if (limit == 0 || it == m_events.end()) return 0;
+    return it->second.get_waiting_time(1, limit, limit / m_period);
+}
+
+void ServerClientUfo::EventCounter::add(const std::string &key, unsigned long limit)
+{
+    if (limit == 0) return;
+//  Forget them from time to time, most of the addresses do not come back
+    if (next_period(m_start_time, 24 * m_period)) m_events.clear();
+    m_events[key].check(1, limit, limit / m_period);
+}
+
+/**
+ * Remember that the user has been online with this IP address. If somebody else with the
+ * same address tries out passwords, this user can still log in, for example to continue a
+ * match after a connection loss.
+ */
+void ServerClientUfo::remember_user()
+{
+    static double start_time = 0;
+    if (next_period(start_time, ONE_DAY)) m_known_users.clear();
+    m_known_users.insert(get_address() + " " + m_name);
 }
 
 //! Number of bytes that a user can send in the lobby at once. After some time without a
@@ -311,7 +366,7 @@ bool ServerClientUfo::check_stored_traffic(int size, int limit)
     std::string address = m_ip;
     double rate = STORED_TRAFFIC_RATE;
     if (CONNECTIONS_PER_IP_LIMIT > 0) {
-        address = address.substr(0, address.find(':'));
+        address = get_address();
         rate *= CONNECTIONS_PER_IP_LIMIT;
     }
     return traffic_by_ip[address].check(STORED_PACKET_COST + size, limit, rate);
@@ -544,6 +599,21 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 break;
             }
 
+            // Nobody needs more attempts, except to find out the password of another player.
+            // Users who have already been online with this address have a separate counter
+            std::string failed_logins_key = get_address();
+            if (m_known_users.count(failed_logins_key + " " + login) > 0)
+                failed_logins_key += " " + login;
+
+            double waiting_time = m_failed_logins.get_waiting_time(failed_logins_key, FAILED_LOGINS_PER_IP_LIMIT);
+            if (waiting_time > 0) {
+                server_log("login failed: too many failed logins from the same address (ip=%s)\n", m_ip.c_str());
+                send_packet_back(SRV_FAIL, "Too many failed logins from your address, please try it again in " +
+                    time_to_string(waiting_time + 1000));
+                m_error = true;
+                break;
+            }
+
             if (!m_login_delayed)
                 server_log("user login (name='%s', pwd='%s', ip=%s)\n",
                     login.c_str(), password.c_str(), m_ip.c_str());
@@ -562,7 +632,8 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 m_error = true;
                 break;
             } else if (validate_user_result < 0) {
-                server_log("login failed: invalid password\n");
+                m_failed_logins.add(failed_logins_key, FAILED_LOGINS_PER_IP_LIMIT);
+                server_log("login failed: invalid password (ip=%s)\n", m_ip.c_str());
                 send_packet_back(SRV_FAIL, "Login failed (invalid password)");
                 m_error = true;
                 break;
@@ -572,12 +643,24 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                     send_packet_back(SRV_FAIL, "Registration failed (password is too short)");
                     m_error = true;
                     break;
-                } else if (!add_user(login, password)) {
+                }
+
+                waiting_time = m_new_users.get_waiting_time(get_address(), NEW_USERS_PER_IP_LIMIT);
+                if (waiting_time > 0) {
+                    server_log("registration failed: too many new users from the same address (ip=%s)\n", m_ip.c_str());
+                    send_packet_back(SRV_FAIL, "Too many new users from your address, please try it again in " +
+                        time_to_string(waiting_time + 1000));
+                    m_error = true;
+                    break;
+                }
+
+                if (!add_user(login, password)) {
                     server_log("registration failed: the database does not work\n");
                     send_packet_back(SRV_FAIL, "Registration failed (database error), please try it again later");
                     m_error = true;
                     break;
                 }
+                m_new_users.add(get_address(), NEW_USERS_PER_IP_LIMIT);
                 server_log("successful registration: %s:%s\n", login.c_str(), password.c_str());
             }
 
@@ -641,6 +724,7 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
             server_log("login ok\n");
 
             m_name = login;
+            remember_user();
             send_packet_back(SRV_OK, "login ok");
             // send user list to a newly created user
             std::map<std::string, ServerClient *>::iterator it = m_server->m_clients_by_name.begin();
