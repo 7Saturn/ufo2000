@@ -242,6 +242,29 @@ void ServerClientUfo::logout()
     }
 }
 
+/**
+ * Limit the amount of data from a client. It can send a lot at once, but not all the time.
+ *
+ * @param size   size of the new packet
+ * @param limit  the client can send this amount at once
+ * @param rate   after that, it can only send this amount per millisecond
+ * @return       false if this is too much
+ */
+bool ServerClientUfo::Traffic::check(double size, double limit, double rate)
+{
+    double now = get_time();
+    double elapsed = get_time_diff(m_time, now);
+    m_time = now;
+
+//  It is negative if somebody has set the clock back
+    if (elapsed > 0) m_amount -= rate * elapsed;
+    if (m_amount < 0) m_amount = 0;
+
+    if (m_amount + size > limit) return false;
+    m_amount += size;
+    return true;
+}
+
 //! Number of bytes that a user can send in the lobby at once. After some time without a
 //! message, the user can do this again, because the counter decreases by 1000 per second
 #define LOBBY_TRAFFIC_LIMIT 5000
@@ -257,17 +280,41 @@ void ServerClientUfo::logout()
  */
 bool ServerClientUfo::check_lobby_traffic(int size)
 {
-    double now = get_time();
-    double elapsed = get_time_diff(m_lobby_traffic_time, now);
-    m_lobby_traffic_time = now;
+    return m_lobby_traffic.check(LOBBY_PACKET_COST + size, LOBBY_TRAFFIC_LIMIT, 1);
+}
 
-//  It is negative if somebody has set the clock back
-    if (elapsed > 0) m_lobby_traffic -= elapsed;
-    if (m_lobby_traffic < 0) m_lobby_traffic = 0;
+//! Number of bytes for the database that can come from an IP address at once. After that,
+//! it is only STORED_TRAFFIC_RATE (in bytes per millisecond) for each of the players that
+//! are allowed there. This is several times as much as they need for a match
+#define STORED_TRAFFIC_LIMIT (16 * PACKET_SIZE_LIMIT)
+#define STORED_TRAFFIC_RATE 5
+//! This is added to the size of each packet, because it also needs space in the database
+#define STORED_PACKET_COST 100
 
-    if (m_lobby_traffic + LOBBY_PACKET_COST + size > LOBBY_TRAFFIC_LIMIT) return false;
-    m_lobby_traffic += LOBBY_PACKET_COST + size;
-    return true;
+/**
+ * Everything that belongs to a match and all debug messages are stored in the database, so
+ * a client can only send a limited amount of them. The limit is valid for all players with
+ * the same IP address, otherwise it would be enough to log in again.
+ *
+ * @param size   size of the packet
+ * @param limit  this amount can come from the IP address at once
+ * @return       false if this is too much
+ */
+bool ServerClientUfo::check_stored_traffic(int size, int limit)
+{
+    static std::map<std::string, Traffic> traffic_by_ip;
+    static double start_time = 0;
+//  Forget the addresses from time to time, most of them do not come back
+    if (next_period(start_time, 600000)) traffic_by_ip.clear();
+
+//  If there is no limit for an address, each connection has its own one
+    std::string address = m_ip;
+    double rate = STORED_TRAFFIC_RATE;
+    if (CONNECTIONS_PER_IP_LIMIT > 0) {
+        address = address.substr(0, address.find(':'));
+        rate *= CONNECTIONS_PER_IP_LIMIT;
+    }
+    return traffic_by_ip[address].check(STORED_PACKET_COST + size, limit, rate);
 }
 
 /**
@@ -374,6 +421,11 @@ void ServerClientUfo::send_more_data()
         send_packet_back(SRV_GAME_PACKET, std::string(packet_header) + "RSTP_");
 }
 
+//! Maximum length of a debug message, clients do not send more than this
+#define DEBUG_MESSAGE_SIZE_LIMIT 2048
+//! Maximum length of SRV_SAVE_DEBUG_INFO, for example "1_00042_-1234567890"
+#define DEBUG_INFO_SIZE_LIMIT 32
+
 bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet)
 {
     std::string packet = raw_packet;
@@ -392,8 +444,14 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
         return false;
     }
 
+    // only SRV_LOGIN packet is accepted from not authenticated users
+    if (m_name == "" && id != SRV_LOGIN) {
+        m_error = true;
+        return false;
+    }
+
     // this is only the answer to check_connection()
-    if (m_name != "" && id == SRV_KEEP_ALIVE)
+    if (id == SRV_KEEP_ALIVE)
         return true;
 
     // Old clients do not check what they receive, so the other player does not
@@ -405,7 +463,27 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
         return true;
     }
 
-    if (m_name != "" && (id == SRV_MESSAGE || id == SRV_CHALLENGE || id == SRV_ENDGAME ||
+    if (id == SRV_DEBUG_MESSAGE && packet.size() > DEBUG_MESSAGE_SIZE_LIMIT)
+        packet.resize(DEBUG_MESSAGE_SIZE_LIMIT);
+
+    if (id == SRV_SAVE_DEBUG_INFO) {
+        // There is one for each packet of the match, but nobody needs to have all of them.
+        // They can not use up everything, so the moves do not have to wait because of them
+        if (packet.size() < 8 || packet.size() > DEBUG_INFO_SIZE_LIMIT ||
+                !check_stored_traffic(packet.size(), STORED_TRAFFIC_LIMIT / 2))
+            return true;
+    } else if (game || id == SRV_DEBUG_MESSAGE) {
+        // Nothing of this can be left out, so it has to wait. After this has happened once,
+        // other players with the same IP address have priority
+        if (!check_stored_traffic(packet.size(), STORED_TRAFFIC_LIMIT - (m_slowed_down ? PACKET_SIZE_LIMIT : 0))) {
+            if (!m_slowed_down)
+                server_log("user '%s' sends too much data, slowing down the connection\n", m_name.c_str());
+            m_slowed_down = true;
+            return false;
+        }
+    }
+
+    if ((id == SRV_MESSAGE || id == SRV_CHALLENGE || id == SRV_ENDGAME ||
             id == SRV_GAME_REPLAY_REQUEST || id == SRV_GAME_CONTINUE_REQUEST) &&
             !check_lobby_traffic(packet.size())) {
         send_packet_back(SRV_MESSAGE, "server: That was too fast, please wait a moment and try it again");
@@ -435,12 +513,6 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
         }
     }
 
-    // only SRV_LOGIN packet is accepted from not authenticated users
-    if (m_name == "" && id != SRV_LOGIN) {
-        m_error = true;
-        return false;
-    }
-
     // process incoming packet
     switch (id) {
         case SRV_LOGIN: {
@@ -461,20 +533,22 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 }
             }
 
-            m_realm = packet_properties["realm"];
-            m_system = packet_properties["system"];
-            m_version = packet_properties["version"];
+            m_realm = packet_properties["realm"].substr(0, CLIENT_INFO_SIZE_LIMIT);
+            m_system = packet_properties["system"].substr(0, CLIENT_INFO_SIZE_LIMIT);
+            m_version = packet_properties["version"].substr(0, CLIENT_INFO_SIZE_LIMIT);
+
+            if (login.size() > USERNAME_SIZE_LIMIT) {
+                server_log("login failed: user name is too long (ip=%s)\n", m_ip.c_str());
+                send_packet_back(SRV_FAIL, "User name is too long");
+                m_error = true;
+                break;
+            }
 
             if (!m_login_delayed)
                 server_log("user login (name='%s', pwd='%s', ip=%s)\n",
                     login.c_str(), password.c_str(), m_ip.c_str());
 
-            if (login.size() > USERNAME_SIZE_LIMIT) {
-                server_log("login failed: user name is too long\n");
-                send_packet_back(SRV_FAIL, "User name is too long");
-                m_error = true;
-                break;
-            } else if (login.size() == 0) {
+            if (login.size() == 0) {
                 server_log("login failed: user name is too short\n");
                 send_packet_back(SRV_FAIL, "User name is too short");
                 m_error = true;
@@ -556,8 +630,8 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 insert into ufo2000_user_sessions\
                 (id, user, begin, realm, system, version) \
                 values \
-                (%d, '%q', julianday('now'), '%q', '%q', '%q');", session_id, login.c_str(), 
-                packet_properties["realm"].c_str(), packet_properties["system"].c_str(), packet_properties["version"].c_str());
+                (%d, '%q', julianday('now'), '%q', '%q', '%q');", session_id, login.c_str(),
+                m_realm.c_str(), m_system.c_str(), m_version.c_str());
                 db_conn.executenonquery("update ufo2000_users set last_login=julianday('now') where name='%q'",
                     login.c_str());
             } catch(std::exception &ex) {
@@ -574,7 +648,6 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 ServerClientUfo *opponent = dynamic_cast<ServerClientUfo *>(it->second);
 
                 if (opponent->m_realm == m_realm) {
-                    printf("send user online: %s\n", opponent->m_name.c_str());
                     opponent->send_packet_back(SRV_USER_ONLINE, m_name);
                     if (opponent->m_busy)
                         send_packet_back(SRV_USER_BUSY, opponent->m_name);
@@ -612,7 +685,6 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
         //  Check that the opponent is currently online
             std::map<std::string, ServerClient *>::iterator it = m_server->m_clients_by_name.find(packet);
             if (it == m_server->m_clients_by_name.end()) {
-                printf("Warning: opponent '%s' is offline\n", packet.c_str());
                 send_packet_back(SRV_USER_OFFLINE, packet);
                 break;
             }
@@ -621,7 +693,6 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
 
         //  Check that the opponent is not busy now
             if (opponent->m_busy) {
-                printf("Warning: opponent '%s' is busy\n", packet.c_str());
                 send_packet_back(SRV_USER_BUSY, packet);
                 break;
             }

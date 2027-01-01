@@ -26,6 +26,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <stdarg.h>
 #include <string>
@@ -76,8 +77,8 @@ SERVER_CONFIG_VARIABLE(login_time_limit,        10000);
 SERVER_CONFIG_VARIABLE(username_size_limit,     25);
 // Maximum size of data packet
 SERVER_CONFIG_VARIABLE(packet_size_limit,       65536);
-// Time to keep log messages (in days)
-SERVER_CONFIG_VARIABLE(keep_log_time,           7);
+// Maximum size of the log file in bytes (0 = no limit), see limit_log_size()
+SERVER_CONFIG_VARIABLE(log_size_limit,          10000000);
 // Daemonize or not (on unixen)
 SERVER_CONFIG_VARIABLE(daemonize,           1);
 
@@ -250,17 +251,42 @@ void server_log(const char *fmt, ...)
 #ifndef WIN32
     snprintf(timebuf + strlen(timebuf), sizeof(timebuf) - strlen(timebuf), " [%d]", getpid());
 #endif
+    // Some messages contain text from the clients, so the length has to be limited
+    char message[1000];
     va_list arglist;
     va_start(arglist, fmt);
+    vsnprintf(message, sizeof(message), fmt, arglist);
+    va_end(arglist);
+    message[sizeof(message) - 1] = '\0';
+
+    std::string::size_type length = strlen(message);
+    if (length > 0 && message[length - 1] == '\n') message[length - 1] = '\0';
 
     FILE *flog = fopen(server_log_pathname.c_str(), "at");
     if (flog != NULL) {
-        fprintf(flog, "%s ", timebuf);
-        vfprintf(flog, fmt, arglist);
+        fprintf(flog, "%s %s\n", timebuf, message);
         fclose(flog);
     }
+}
 
-    va_end(arglist);
+/**
+ * Start a new log file if the current one has become too large. The last two are kept (with
+ * .1 and .2 at the end of the name), so there are never more than three of them.
+ */
+void limit_log_size()
+{
+    struct stat info;
+    if (g_srv_log_size_limit == 0 || stat(server_log_pathname.c_str(), &info) != 0) return;
+    if (!S_ISREG(info.st_mode) || (unsigned long)info.st_size <= g_srv_log_size_limit) return;
+
+    std::string previous_log_pathname = server_log_pathname + ".1";
+    std::string oldest_log_pathname = server_log_pathname + ".2";
+    remove(oldest_log_pathname.c_str());
+    rename(previous_log_pathname.c_str(), oldest_log_pathname.c_str());
+    rename(server_log_pathname.c_str(), previous_log_pathname.c_str());
+    // Start with an empty file even if it was not possible to rename the old one
+    FILE *flog = fopen(server_log_pathname.c_str(), "wb");
+    if (flog != NULL) fclose(flog);
 }
 
 int g_server_reload_config_flag = 0;

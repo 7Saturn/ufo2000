@@ -42,7 +42,7 @@ extern unsigned long g_srv_connections_per_ip_limit;
 extern unsigned long g_srv_login_time_limit;
 extern unsigned long g_srv_username_size_limit;
 extern unsigned long g_srv_packet_size_limit;
-extern unsigned long g_srv_keep_log_time;
+extern unsigned long g_srv_log_size_limit;
 extern unsigned long g_srv_daemonize;
 extern sqlite3::connection db_conn;
 
@@ -56,6 +56,7 @@ enum CommitResult {
 void begin_changes();
 CommitResult commit_changes(int busy_timeout);
 void log_exception(const char *file, int line, const char *text);
+void limit_log_size();
 
 #endif
 
