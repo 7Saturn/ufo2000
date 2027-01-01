@@ -615,8 +615,7 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
             }
 
             if (!m_login_delayed)
-                server_log("user login (name='%s', pwd='%s', ip=%s)\n",
-                    login.c_str(), password.c_str(), m_ip.c_str());
+                server_log("user login (name='%s', ip=%s)\n", login.c_str(), m_ip.c_str());
 
             if (login.size() == 0) {
                 server_log("login failed: user name is too short\n");
@@ -661,7 +660,7 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                     break;
                 }
                 m_new_users.add(get_address(), NEW_USERS_PER_IP_LIMIT);
-                server_log("successful registration: %s:%s\n", login.c_str(), password.c_str());
+                server_log("successful registration: %s\n", login.c_str());
             }
 
             // The user may be back before the server has noticed that the old connection is lost

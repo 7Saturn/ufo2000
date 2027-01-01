@@ -97,6 +97,10 @@ for use in the game though.
    file in /etc first, and then in the current directory. You can also pass
    the name of the file as an argument.
 
+   The server creates its database and its log file in the current directory.
+   Nobody except for the user who runs the server can read them. This does
+   not change the permissions of files that are already there.
+
    Background music in OGG, MOD, XM, S3M and IT format is optional and
    disabled by default. It needs the DUMB and Ogg Vorbis libraries, see the
    comments at the top of the makefile. At the moment, the option to enable

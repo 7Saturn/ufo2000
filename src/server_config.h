@@ -68,6 +68,7 @@ void load_config(const std::string &pathname);
 bool split_with_colon(const std::string &str, std::string &login, std::string &pass);
 bool validate_ip(const std::string &ip);
 void server_log(const char *fmt, ...);
+void check_file_access();
 
 #define LOG_EXCEPTION(x) log_exception(__FILE__, __LINE__, x)
 
