@@ -42,6 +42,8 @@ public:
     //! The user is getting offline, if his opponent is offline, the game
     //! object can be deleted till a next user activation.
     static void DeactivatePlayer(ServerClientUfo* player);
+    //! Check if the match is in the database and nothing of it is missing
+    static bool IsStored(long int game_id);
     //! Write everything to the database and save it permanently, see commit_changes()
     static void SaveChanges(int busy_timeout);
     //! Packet from user
@@ -76,6 +78,7 @@ private:
 
     static CommitResult Commit(int busy_timeout);
     static void CheckTransaction();
+    static void DeleteOldGames();
     void WritePackets();
     void WriteDetails(const Packet &packet);
     void ForgetWrittenPackets();

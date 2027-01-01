@@ -296,11 +296,6 @@ void prepare_db()
 
         "CREATE TABLE ufo2000_game_packets(game integer, id integer, sender integer, command text, packet_type integer, primary key(game,id));",
 
-        "CREATE TRIGGER ufo2000_game_insert insert ON ufo2000_games BEGIN "
-        "   delete from ufo2000_game_packets where game<new.id-100; "
-        "   delete from ufo2000_debug_log where game<new.id-100; "
-        "END;",
-
         "alter table ufo2000_games add column client_version text;",
 
         "alter table ufo2000_game_packets add column time real;",
@@ -342,7 +337,23 @@ void prepare_db()
 
         "create trigger ufo2000_debug_log_insert after insert on ufo2000_debug_log begin "
         "   delete from ufo2000_debug_log where rowid < new.rowid - 1000000; "
-        "end;"
+        "end;",
+
+        // It has deleted everything except the last 100 matches, even if they were running
+        "drop trigger if exists ufo2000_game_insert;",
+
+        "alter table ufo2000_games add column size integer;",
+
+        "alter table ufo2000_games add column last_change real;",
+
+        // See GAME_COST and PACKET_COST in server_game.cpp. Matches without the first packet
+        // do not get a size, because that trigger has deleted their beginning
+        "update ufo2000_games set "
+        "   size=(select 10000+sum(100+length(command)) from ufo2000_game_packets where game=ufo2000_games.id), "
+        "   last_change=(select max(time) from ufo2000_game_packets where game=ufo2000_games.id) "
+        "where size is null and exists (select * from ufo2000_game_packets where game=ufo2000_games.id and id=1);",
+
+        "create index ufo2000_game_players_indx on ufo2000_game_players (player, game);"
     };
 
     for (int i = 0; i < (int)(sizeof(update_db) / sizeof(update_db[0])); i++) {

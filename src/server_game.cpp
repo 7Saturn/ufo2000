@@ -22,6 +22,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include <time.h>
 #include <math.h>
 #include <string.h>
+#include <vector>
 #include "server_game.h"
 #include "server_config.h"
 
@@ -29,6 +30,9 @@ std::map<long int, Server_Game_UFO *> Server_Game_UFO::active_games;
 
 //! Space in bytes that is needed for a packet in addition to its data
 #define PACKET_COST 100
+
+//! Each match counts at least this number of bytes, so their number is also limited
+#define GAME_COST 10000
 
 //! Maximum size of a match in bytes. This is enough for about 200 turns with the largest map
 //! and 20 soldiers on each side. Usually, it is enough for more than 600
@@ -55,9 +59,9 @@ long int Server_Game_UFO::CreateGame(std::string playername1,std::string playern
         } while (active_games.find(game_id) != active_games.end());
         db_conn.executenonquery("\
             insert into ufo2000_games\
-            (id, last_received_packed, is_finished, errors, result) \
+            (id, last_received_packed, is_finished, errors, result, size, last_change) \
             values \
-            (%d, 0, 'N', NULL, 0);", game_id);
+            (%d, 0, 'N', NULL, 0, %d, julianday('now'));", game_id, GAME_COST);
         db_conn.executenonquery("\
             insert into ufo2000_game_players\
             (game, player, last_sended_packet, position)\
@@ -106,8 +110,7 @@ bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
         last_packet = db_conn.executeint32("select max(last_received_packed,"
             " (select ifnull(max(id), 0) from ufo2000_game_packets where game=%d)) from ufo2000_games where id=%d;",
             game_id, game_id);
-        size = db_conn.executeint32("select sum(length(command) + %d) from ufo2000_game_packets where game=%d;",
-            PACKET_COST, game_id);
+        size = db_conn.executeint32("select size from ufo2000_games where id=%d;", game_id);
         position = db_conn.executeint32(
         "select position from ufo2000_game_players where game=%d and player='%q';",
         game_id,player->m_name.c_str());
@@ -239,8 +242,8 @@ void Server_Game_UFO::WriteDetails(const Packet &packet)
     }
 
     try {
-        db_conn.executenonquery("update ufo2000_games set last_received_packed=%d where id=%d;",
-            packet.id, game_id);
+        db_conn.executenonquery("update ufo2000_games set last_received_packed=%d, size=%ld, last_change=julianday('now') where id=%d;",
+            packet.id, (long)m_size, game_id);
         if (packet.delivered)
             db_conn.executenonquery("update ufo2000_game_players set last_sended_packet=%d where game=%d;",
                 packet.id, game_id);
@@ -305,9 +308,64 @@ CommitResult Server_Game_UFO::Commit(int busy_timeout)
     return result;
 }
 
+/**
+ * Delete old matches if all of them together need too much space. Finished ones are deleted
+ * first, and then the ones that nobody has played for the longest time.
+ */
+void Server_Game_UFO::DeleteOldGames()
+{
+    static double last_time = 0;
+    if (g_srv_matches_size_limit == 0 || !next_period(last_time, 10000)) return;
+
+    try {
+        double size = db_conn.executedouble("select sum(size) from ufo2000_games;");
+        if (size <= g_srv_matches_size_limit) return;
+
+        // Delete a bit more than necessary, so that it takes a while until the next time. But
+        // nobody should have to wait for the server because there are too many at once
+        std::vector<long int> games;
+        sqlite3::reader reader = db_conn.executereader(
+            "select id, size from ufo2000_games where size>0 order by is_finished='N', last_change;");
+        while (size > 0.9 * g_srv_matches_size_limit && games.size() < 1000 && reader.read()) {
+            long int id = reader.getint32(0);
+            if (active_games.find(id) != active_games.end()) continue;
+            games.push_back(id);
+            size -= reader.getint32(1);
+        }
+        reader.close();
+        if (games.empty()) return;
+
+        for (std::vector<long int>::size_type i = 0; i < games.size(); i++) {
+            db_conn.executenonquery("delete from ufo2000_game_packets where game=%ld;", games[i]);
+            db_conn.executenonquery("delete from ufo2000_game_players where game=%ld;", games[i]);
+            db_conn.executenonquery("delete from ufo2000_games where id=%ld;", games[i]);
+        }
+        server_log("%d old matches deleted, because all matches together need too much space\n", (int)games.size());
+    }
+    catch(std::exception &ex) {
+        LOG_EXCEPTION(ex.what());
+    }
+}
+
+bool Server_Game_UFO::IsStored(long int game_id)
+{
+    // If the database does not work, the first packets may only be in memory
+    if (active_games.find(game_id) != active_games.end()) return true;
+
+    try {
+        // Incomplete ones do not have a size, see prepare_db()
+        return db_conn.executeint32("select count(*) from ufo2000_games where id=%ld and size>0;", game_id) == 1;
+    }
+    catch(std::exception &ex) {
+        LOG_EXCEPTION(ex.what());
+    }
+    return false;
+}
+
 void Server_Game_UFO::SaveChanges(int busy_timeout)
 {
     CheckTransaction();
+    DeleteOldGames();
     // The server is about to stop, so this is the last chance to write the packets
     if (busy_timeout > 0) db_conn.setbusytimeout(busy_timeout);
 
