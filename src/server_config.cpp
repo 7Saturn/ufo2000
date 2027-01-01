@@ -72,6 +72,12 @@ SERVER_CONFIG_VARIABLE(connections_count_limit, 256);
 // (0 = no limit). It also limits the number of all connections from
 // this address, see ServerDispatch::CheckAddressLimits()
 SERVER_CONFIG_VARIABLE(connections_per_ip_limit, 4);
+// Maximum number of failed logins per hour with the same IP address
+// (0 = no limit)
+SERVER_CONFIG_VARIABLE(failed_logins_per_ip_limit, 10);
+// Maximum number of new users per day with the same IP address
+// (0 = no limit)
+SERVER_CONFIG_VARIABLE(new_users_per_ip_limit,  10);
 // Number of miliseconds for users to login (after this time the socket
 // will be closed)
 SERVER_CONFIG_VARIABLE(login_time_limit,        10000);

@@ -82,9 +82,24 @@ class ServerClientUfo: public ServerClient
         double m_time;
     public:
         Traffic() : m_amount(0), m_time(0) { }
+        double get_waiting_time(double size, double limit, double rate);
         bool check(double size, double limit, double rate);
     };
     Traffic                m_lobby_traffic;  //!< see check_lobby_traffic()
+
+    //! Number of times that something has happened recently, for example with the same IP address
+    class EventCounter {
+        std::map<std::string, Traffic> m_events;
+        double m_period;
+        double m_start_time;
+    public:
+        EventCounter(double period) : m_period(period), m_start_time(0) { }
+        double get_waiting_time(const std::string &key, unsigned long limit);
+        void add(const std::string &key, unsigned long limit);
+    };
+    static EventCounter    m_failed_logins;
+    static EventCounter    m_new_users;
+    static std::set<std::string> m_known_users; //!< see remember_user()
 
     //! Match from the database that is sent to the client, see send_more_data()
     struct StoredMatch {
@@ -133,6 +148,9 @@ public:
 
 private:
     void logout();
+    void remember_user();
+    //! IP address without the port
+    std::string get_address() { return m_ip.substr(0, m_ip.find(':')); }
     bool check_lobby_traffic(int size);
     bool check_stored_traffic(int size, int limit);
     bool is_repeated_request(long int game_id, bool watch_only);
