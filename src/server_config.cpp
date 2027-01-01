@@ -253,6 +253,15 @@ bool validate_ip(const std::string &ip_string)
 
 
 /**
+ * Check for line breaks and the like. They should not be in a text from a client, because
+ * this could look like several messages.
+ */
+bool is_control_character(char c)
+{
+    return (unsigned char)c < ' ' || c == 127;
+}
+
+/**
  * Add a message to log file
  */
 void server_log(const char *fmt, ...)
@@ -274,6 +283,8 @@ void server_log(const char *fmt, ...)
 
     std::string::size_type length = strlen(message);
     if (length > 0 && message[length - 1] == '\n') message[length - 1] = '\0';
+    for (char *c = message; *c != '\0'; c++)
+        if (is_control_character(*c)) *c = ' ';
 
     FILE *flog = fopen(server_log_pathname.c_str(), "at");
     if (flog != NULL) {

@@ -496,6 +496,74 @@ void ServerClientUfo::send_more_data()
         send_packet_back(SRV_GAME_PACKET, std::string(packet_header) + "RSTP_");
 }
 
+/**
+ * Check if a user can have this name. It must not be possible to send messages that look like
+ * the ones of the server.
+ */
+static bool is_valid_name(const std::string &name)
+{
+    std::string lower_case;
+    for (size_t i = 0; i < name.size(); i++) {
+        if (is_control_character(name[i])) return false;
+        lower_case += (char)tolower(name[i]);
+    }
+    return lower_case != "server";
+}
+
+/**
+ * Check if a new user can have this name. Users who already have such a name can still use it.
+ *
+ * @param name  name in UTF-8
+ * @return      the reason if the name is not possible, otherwise an empty string
+ */
+static std::string check_new_name(const std::string &name)
+{
+    if (name[0] == ' ' || name[name.size() - 1] == ' ')
+        return "user name starts or ends with a space";
+
+    // Many letters look exactly like one from another alphabet. If it was possible to mix them,
+    // somebody could have the same name as another user or the server, at least on the screen.
+    // The font of the client only contains these three alphabets
+    bool latin = false, greek = false, cyrillic = false;
+    for (size_t i = 0; i < name.size(); i++) {
+        unsigned int c = (unsigned char)name[i];
+        // All letters of these alphabets have one or two bytes
+        if (c >= 0xC2 && c <= 0xDF && i + 1 < name.size() && (name[i + 1] & 0xC0) == 0x80) {
+            i++;
+            c = ((c & 0x1F) << 6) | (name[i] & 0x3F);
+        }
+        else if (c >= 128) {
+            return "user name contains an invalid character";
+        }
+
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                (c >= 0x00C0 && c <= 0x024F && c != 0x00D7 && c != 0x00F7)) {
+            latin = true;
+        }
+        else if (c >= 0x0370 && c <= 0x03FF) {
+            greek = true;
+        }
+        else if ((c >= 0x0400 && c <= 0x045F) || c == 0x0490 || c == 0x0491) {
+            cyrillic = true;
+        }
+        else if (c >= 128 || c == ':') {
+            return "user name contains an invalid character";
+        }
+    }
+    if (latin + greek + cyrillic > 1) return "user name contains different alphabets";
+
+    try {
+        std::string other_name = db_conn.executestring(
+            "select name from ufo2000_users where name='%q' collate nocase;", name.c_str());
+        if (!other_name.empty()) return "there is already a user '" + other_name + "'";
+    }
+    catch(std::exception &ex) {
+        LOG_EXCEPTION(ex.what());
+        return "database error";
+    }
+    return "";
+}
+
 //! Maximum length of a debug message, clients do not send more than this
 #define DEBUG_MESSAGE_SIZE_LIMIT 2048
 //! Maximum length of SRV_SAVE_DEBUG_INFO, for example "1_00042_-1234567890"
@@ -619,6 +687,13 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 break;
             }
 
+            if (!is_valid_name(login)) {
+                server_log("login failed: user name is not possible (ip=%s)\n", m_ip.c_str());
+                send_packet_back(SRV_FAIL, "This user name is not possible");
+                m_error = true;
+                break;
+            }
+
             // Nobody needs more attempts, except to find out the password of another player.
             // Users who have already been online with this address have a separate counter
             std::string failed_logins_key = get_address();
@@ -660,6 +735,14 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 if (password.size() < 6) {
                     server_log("registration failed: password is too short\n");
                     send_packet_back(SRV_FAIL, "Registration failed (password is too short)");
+                    m_error = true;
+                    break;
+                }
+
+                std::string error_message = check_new_name(login);
+                if (!error_message.empty()) {
+                    server_log("registration failed: %s\n", error_message.c_str());
+                    send_packet_back(SRV_FAIL, "Registration failed (" + error_message + ")");
                     m_error = true;
                     break;
                 }
@@ -845,6 +928,8 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
         }
         case SRV_MESSAGE: {
         // send message to all other logged in users
+            for (size_t i = 0; i < packet.size(); i++)
+                if (is_control_character(packet[i])) packet[i] = ' ';
             send_packet_all(SRV_MESSAGE, m_name + ": " + packet);
             break;
         }
