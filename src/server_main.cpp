@@ -50,6 +50,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #ifndef WIN32
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <stdio.h>
 
@@ -358,6 +359,9 @@ int main(int argc, char *argv[])
 	GetModuleFileName(NULL, ufo2000_dir, sizeof(ufo2000_dir));
 	if (strrchr(ufo2000_dir, '\\')) *strrchr(ufo2000_dir, '\\') = '\0';
 	SetCurrentDirectory(ufo2000_dir);
+#else
+    // Nobody else should be able to read the log file and the database, see check_file_access()
+    umask(077);
 #endif
 
     std::string *cfg_pathname = find_config_file(argc, argv);
@@ -388,6 +392,8 @@ int main(int argc, char *argv[])
 #endif
         return 1;
     }
+
+    check_file_access();
 
 	ServerDispatch *server = new ServerDispatch();
     server_log("server started\n");

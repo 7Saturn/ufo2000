@@ -283,6 +283,23 @@ void server_log(const char *fmt, ...)
 }
 
 /**
+ * The log file and the database contain information about the users, so nobody else should be
+ * able to read them. The server creates them in this way, but this does not change the ones
+ * that are already there.
+ */
+void check_file_access()
+{
+#ifndef WIN32
+    const char *pathnames[] = { server_log_pathname.c_str(), DB_FILENAME };
+    for (int i = 0; i < 2; i++) {
+        struct stat info;
+        if (stat(pathnames[i], &info) == 0 && S_ISREG(info.st_mode) && (info.st_mode & S_IROTH) != 0)
+            server_log("warning: every user of this computer can read '%s'\n", pathnames[i]);
+    }
+#endif
+}
+
+/**
  * Start a new log file if the current one has become too large. The last two are kept (with
  * .1 and .2 at the end of the name), so there are never more than three of them.
  */
