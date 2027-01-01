@@ -209,75 +209,41 @@ static void set_signal_handlers()
     signal(SIGINT, clean_shutdown);
 }
 
-/** test if we can read and write a file with stdio functions */
-static bool test_file_rw(const std::string *pn, std::string *err)
+/** test if we can read a file with stdio functions, returns 0 or an error number */
+static int test_file_r(const std::string *pn)
 {
-    FILE *fp;
-    int the_errno;
+    FILE *fp = fopen(pn->c_str(), "r");
+    if (fp == NULL) return errno;
 
-    /* 0. Test if file exists by trying to open for reading. */
-    fp = fopen(pn->c_str(), "r");
-    if (fp == NULL)
-    {
-        the_errno = errno;
-        err->assign(strerror(the_errno));
-        return false;
-    }
+    /* It is possible to open a directory, but not to read from it. */
+    int the_errno = 0;
+    if (fgetc(fp) == EOF && ferror(fp)) the_errno = errno;
     fclose(fp);
-
-    /* 1. Test if file is writable by trying to open for appending. */
-    fp = fopen(pn->c_str(), "a");
-    if (fp == NULL)
-    {
-        the_errno = errno;
-        err->assign(strerror(the_errno));
-        return false;
-    }
-    fclose(fp);
-
-    return true;
+    return the_errno;
 }
 
 static std::string *find_config_file(int argc, char *argv[])
 {
-    std::string *pn = new std::string;
-    std::string *pn_e = new std::string;
-    /* 0. Check parameters */
+    /* 0. Check parameters, without them look in hardcoded location */
+    std::string *pn = new std::string(argc == 2 ? argv[1] : CONFIG_FILE_LOCATION CONFIG_FILE_NAME);
+    int the_errno = test_file_r(pn);
 
-    if (argc == 2)
-    {
-        pn->assign(argv[1]);
-        if (test_file_rw(pn, pn_e))
-        {  /* FIXME: we don't really need write access here */
-            pn->assign(argv[1]);
-            return pn;
-        }
-        else
-        {
-            fprintf(stderr, "No access to '%s': %s.\n",
-                    pn->c_str(), pn_e->c_str());
+    /* 1. look in current directory, but only if there is no file in hardcoded location */
+    if (argc != 2 && the_errno == ENOENT) {
+        pn->assign("./" CONFIG_FILE_NAME);
+        the_errno = test_file_r(pn);
+        if (the_errno == ENOENT) {
+            fprintf(stderr, "Can not find '%s' or '%s'.\n",
+                    CONFIG_FILE_LOCATION CONFIG_FILE_NAME, pn->c_str());
             exit(1);
         }
     }
 
-    /* 1. look in hardcoded location */
-    std::string *hpn = new std::string(CONFIG_FILE_LOCATION);
-    std::string *hpn_e = new std::string;
-    hpn->append(CONFIG_FILE_NAME);
-    if (test_file_rw(hpn, hpn_e))
-        return hpn;
-
-    /* 2. look in current directory */
-    pn->assign("./");
-    pn->append(CONFIG_FILE_NAME);
-    if (test_file_rw(pn, pn_e))
-        return pn;
-
-    fprintf(stderr, "Can not access neither\n'%s': %s\n"
-            " nor\n'%s': %s\n, aborting.\n",
-            hpn->c_str(), hpn_e->c_str(), pn->c_str(), pn_e->c_str() );
-
-    exit(1);
+    if (the_errno != 0) {
+        fprintf(stderr, "No access to '%s': %s.\n", pn->c_str(), strerror(the_errno));
+        exit(1);
+    }
+    return pn;
 }
 
 /**

@@ -26,6 +26,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <stdarg.h>
@@ -178,6 +179,7 @@ void load_config(const std::string &pathname)
     char buffer[512];
     FILE *f = fopen(pathname.c_str(), "rt");
     if (f == NULL) {
+        server_log("Error: can't open config file '%s': %s\n", pathname.c_str(), strerror(errno));
         printf("Error: can't open config file '%s'\n", pathname.c_str());
         return;
     }
@@ -223,6 +225,7 @@ void load_config(const std::string &pathname)
         }
     }
     fclose(f);
+    server_log("config file '%s' loaded\n", pathname.c_str());
 }
 
 bool validate_ip(const std::string &ip_string)

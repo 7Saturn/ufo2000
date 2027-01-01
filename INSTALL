@@ -93,6 +93,10 @@ for use in the game though.
 
    # make server
 
+   The server reads its settings from ufo2000-srv.conf. It looks for this
+   file in /etc first, and then in the current directory. You can also pass
+   the name of the file as an argument.
+
    Background music in OGG, MOD, XM, S3M and IT format is optional and
    disabled by default. It needs the DUMB and Ogg Vorbis libraries, see the
    comments at the top of the makefile. At the moment, the option to enable
