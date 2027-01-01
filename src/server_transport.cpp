@@ -462,6 +462,7 @@ void ServerDispatch::Run(int sock)
     m_rejected_connections = 0;
     m_last_rejection_time  = 0;
     m_new_connections_time = 0;
+    m_round_time           = get_time();
 
     double save_time     = get_time();
     double save_interval = 1000;
@@ -475,6 +476,10 @@ void ServerDispatch::Run(int sock)
 
         HandleNewConnections();
         
+    //  This is not done before the new connections, so that the users who already have to wait
+    //  are the first ones
+        m_round_time = get_time();
+
     //  Loop through the clients and read the packets
         std::map<int, ServerClient *>::iterator it = m_clients_by_socket.begin();
         while (it != m_clients_by_socket.end()) {

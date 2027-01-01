@@ -101,6 +101,12 @@ for use in the game though.
    Nobody except for the user who runs the server can read them. This does
    not change the permissions of files that are already there.
 
+   If the database is from an older version, the server replaces all password
+   hashes with safer ones when it starts for the first time. This takes about
+   one minute for 1000 users. Older versions can not use the database after
+   this. So make a copy of ufo2000.db first if you may want to go back, and
+   delete it later, because it still contains the old hashes.
+
    Background music in OGG, MOD, XM, S3M and IT format is optional and
    disabled by default. It needs the DUMB and Ogg Vorbis libraries, see the
    comments at the top of the makefile. At the moment, the option to enable

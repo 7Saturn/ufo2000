@@ -70,6 +70,7 @@ class ServerClientUfo: public ServerClient
     std::set<std::string>  m_challenged_opponents;
     bool                   m_busy;
     bool                   m_login_delayed;
+    bool                   m_password_valid; //!< has already been checked while the login is delayed
     bool                   m_invalid_packet; //!< has been reported in the log
     bool                   m_slowed_down;    //!< has been reported in the log
     std::string            m_realm;
@@ -120,7 +121,7 @@ public:
     static double          m_last_user_disconnect_time;
     
     ServerClientUfo(ServerDispatch *d, int s)
-        : ServerClient(d, s), m_busy(false), m_login_delayed(false),
+        : ServerClient(d, s), m_busy(false), m_login_delayed(false), m_password_valid(false),
           m_invalid_packet(false), m_slowed_down(false),
           game(NULL), session_id(0), debug_game_id(0), position(0) { }
     virtual ~ServerClientUfo();

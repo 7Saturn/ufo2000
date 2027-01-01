@@ -28,11 +28,16 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "server_config.h"
 #include "server_socket.h"
 #include "server_game.h"
+#include "server_password.h"
 #include "packet_format.h"
 #include "md5/md5.h"
 
 //! New users need a password with at least this number of characters
 #define PASSWORD_SIZE_MIN 6
+
+//! Checking a password is slow, and everybody else has to wait meanwhile. So if a round has already
+//! taken this time (in milliseconds), the next user who wants to log in has to wait for another one
+#define PASSWORD_TIME_LIMIT 100
 
 /**
  * Calculate password hash for secure transmission of it over network and
@@ -730,7 +735,16 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 break;
             }
             
-            int validate_user_result = validate_user(login, password);
+            // This is not done again if the login has to wait for something else after it
+            int validate_user_result = 1;
+            if (!m_password_valid) {
+                if (get_time_diff(m_server->m_round_time, get_time()) > PASSWORD_TIME_LIMIT) {
+                    m_login_delayed = true;
+                    return false;
+                }
+                validate_user_result = validate_user(login, password);
+            }
+
             if (validate_user_result == -2) {
                 server_log("login failed: the database does not work\n");
                 send_packet_back(SRV_FAIL, "Login failed (database error), please try it again later");
@@ -776,6 +790,7 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 m_new_users.add(get_address(), NEW_USERS_PER_IP_LIMIT);
                 server_log("successful registration: %s\n", login.c_str());
             }
+            m_password_valid = true;
 
             // The user may be back before the server has noticed that the old connection is lost
             if (m_server->m_clients_by_name.find(login) != m_server->m_clients_by_name.end()) {
@@ -1026,7 +1041,7 @@ bool ServerClientUfo::add_user(const std::string &login, const std::string &pass
 {
     try {
         db_conn.executenonquery("insert into ufo2000_users(name,password) values('%q','%q');", 
-            login.c_str(), ufo2000_get_password_hash(password).c_str());
+            login.c_str(), encode_password(ufo2000_get_password_hash(password)).c_str());
         return true;
     }
     catch(std::exception &ex) {
@@ -1046,12 +1061,9 @@ int ServerClientUfo::validate_user(const std::string &username, const std::strin
     try {
         if (!db_conn.executeint32("select count(*) from ufo2000_users where name='%q';", username.c_str()))
             return 0;
-        if (db_conn.executeint32("select count(*) from ufo2000_users where name='%q' and password='%q';", 
-            username.c_str(), ufo2000_get_password_hash(password).c_str())) return 1;
-        // Support for legacy clients that send passwords as clear text - calculate hash twice
-        if (db_conn.executeint32("select count(*) from ufo2000_users where name='%q' and password='%q';", 
-            username.c_str(), ufo2000_get_password_hash(ufo2000_get_password_hash(password)).c_str())) return 1;
-        return -1;
+        std::string stored_password = db_conn.executestring(
+            "select password from ufo2000_users where name='%q';", username.c_str());
+        return check_password(ufo2000_get_password_hash(password), stored_password) ? 1 : -1;
     }
     catch(std::exception &ex) {
         LOG_EXCEPTION(ex.what());

@@ -160,6 +160,9 @@ public:
     std::map<std::string, unsigned long>  m_new_connections_by_ip;
     double                                m_new_connections_time;
 
+//  Start of the current round, see PASSWORD_TIME_LIMIT
+    double                                m_round_time;
+
     unsigned long CountConnections(const std::string &address, bool only_users);
     bool CheckAddressLimits(const std::string &address);
     bool CloseOldestConnection();
