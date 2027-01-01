@@ -265,7 +265,7 @@ lose_image = $(xcom)/geograph/back02.scr	#imagem de derrota
 
 [Server]
 host = lxnt.info		#endereço do servidor
-login = anonymous		#login do jogador
+login =				#login do jogador
 autologin = 0			#login automático (1 = sim, 0 = não)
 # definições de proxy http (tem que suportar método CONNECT para funcionar)
 # um destes 3 valores tem que ser definido:

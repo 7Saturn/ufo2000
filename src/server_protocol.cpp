@@ -31,6 +31,9 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "packet_format.h"
 #include "md5/md5.h"
 
+//! New users need a password with at least this number of characters
+#define PASSWORD_SIZE_MIN 6
+
 /**
  * Calculate password hash for secure transmission of it over network and
  * storing it in the database. In order to protect from services like
@@ -663,15 +666,23 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
             debug_game_id = 0;
 
             std::string login, password;
+            bool short_password;
 
             if (packet_properties.empty()) {
                 split_with_colon(packet, login, password);
+                short_password = password.size() < PASSWORD_SIZE_MIN;
                 password = ufo2000_get_password_hash(password);
             } else {
                 login = packet_properties["name"];
                 if (packet_properties.find("password_hash") != packet_properties.end()) {
                     password = packet_properties["password_hash"];
-                } else {
+                    // Only the client knows the length. Old clients do not report it, but at least
+                    // it is possible to recognize an empty password
+                    short_password = packet_properties.find("short_password") != packet_properties.end() ||
+                        password.size() < 32 || password == ufo2000_get_password_hash("");
+                }
+                else {
+                    short_password = packet_properties["password"].size() < PASSWORD_SIZE_MIN;
                     password = ufo2000_get_password_hash(packet_properties["password"]);
                 }
             }
@@ -732,7 +743,7 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 m_error = true;
                 break;
             } else if (validate_user_result == 0) {
-                if (password.size() < 6) {
+                if (short_password) {
                     server_log("registration failed: password is too short\n");
                     send_packet_back(SRV_FAIL, "Registration failed (password is too short)");
                     m_error = true;
@@ -1061,6 +1072,8 @@ bool ClientServerUfo::login(
     std::map<std::string, std::string> packet;
     packet["name"] = name;
     packet["password_hash"] = ufo2000_get_password_hash(pass);
+    // The server can not see this, but it does not accept a short password for new users
+    if (pass.size() < PASSWORD_SIZE_MIN) packet["short_password"] = "yes";
     packet["realm"] = realm;
     packet["system"] = system;
     packet["version"] = version;

@@ -397,7 +397,8 @@ int connect_internet_server()
     lobby_init_mouse();
     MouseRange temp_mouse_range(0, 0, SCREEN_W - 1, SCREEN_H - 1);
 
-    if (!g_server_autologin || g_server_login == "anonymous")
+    // "anonymous" was the default value in older versions
+    if (!g_server_autologin || g_server_login == "" || g_server_login == "anonymous")
         if (!asklogin())
             return -1;
 

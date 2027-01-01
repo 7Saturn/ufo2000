@@ -851,7 +851,7 @@ void initmain(int argc, char *argv[])
         g_server_login = argv[1];
         g_server_password = argc > 2 ? argv[2] : "";
     } else {
-        g_server_login = get_config_string("Server", "login", "anonymous");
+        g_server_login = get_config_string("Server", "login", "");
         g_server_password = get_config_string("Server", "password", "");
     }
  
