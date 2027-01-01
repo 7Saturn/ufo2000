@@ -112,6 +112,26 @@ static std::string num_to_string(int x)
     return buffer;
 }
 
+/**
+ * Replace the characters that have a special meaning in HTML. This is necessary for everything
+ * that comes from the clients, otherwise they could put scripts on the status page.
+ */
+static std::string escape_html(const std::string &text)
+{
+    std::string result;
+    for (size_t i = 0; i < text.size(); i++) {
+        switch (text[i]) {
+            case '&':  result += "&amp;";  break;
+            case '<':  result += "&lt;";   break;
+            case '>':  result += "&gt;";   break;
+            case '"':  result += "&quot;"; break;
+            case '\'': result += "&#39;";  break;
+            default:   result += text[i];
+        }
+    }
+    return result;
+}
+
 void ServerDispatch::MakeHtmlReport(std::string &html_body)
 {
     double now = get_time();
@@ -133,15 +153,15 @@ void ServerDispatch::MakeHtmlReport(std::string &html_body)
         ServerClientUfo *client = dynamic_cast<ServerClientUfo *>(it->second);
 
         html_body += "<tr><td>";
-        html_body += client->m_name;
+        html_body += escape_html(client->m_name);
         html_body += "<td>";
         if (client->get_version() == "" || client->get_realm() == "") {
             html_body += "?";
         } else {
-            html_body += client->get_realm() + " " + client->get_version();
+            html_body += escape_html(client->get_realm() + " " + client->get_version());
         }
         html_body += "<td>";
-        html_body += client->get_system() == "" ? "?" : client->get_system();
+        html_body += client->get_system() == "" ? "?" : escape_html(client->get_system());
         html_body += "<td>";
         html_body += num_to_string(client->m_traffic_in);
         traffic_in_cur += client->m_traffic_in;
@@ -170,7 +190,7 @@ void ServerDispatch::MakeHtmlReport(std::string &html_body)
 
     if (m_clients_by_name.size() == 0 && !ServerClientUfo::m_last_user_name.empty()) {
         html_body += "the last user ";
-        html_body += ServerClientUfo::m_last_user_name;
+        html_body += escape_html(ServerClientUfo::m_last_user_name);
         html_body += " was here ";
         html_body += time_to_string(get_time_diff(ServerClientUfo::m_last_user_disconnect_time, now));
         html_body += " ago<br><br>";

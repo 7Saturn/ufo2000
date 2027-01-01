@@ -32,6 +32,20 @@ local function convert_julian_day(julian_day)
 end
     
 ------------------------------------------------------------------------------
+-- function that replaces the characters with a special meaning in HTML, it is
+-- necessary for everything that comes from the clients
+------------------------------------------------------------------------------
+
+function escape_html(text)
+    text = string.gsub(text, "&", "&amp;")
+    text = string.gsub(text, "<", "&lt;")
+    text = string.gsub(text, ">", "&gt;")
+    text = string.gsub(text, '"', "&quot;")
+    text = string.gsub(text, "'", "&#39;")
+    return text
+end
+
+------------------------------------------------------------------------------
 -- start making html report
 ------------------------------------------------------------------------------
 
@@ -67,7 +81,7 @@ do
 
         if timediff <= 15 and games_count > 0 then
             elo_score = elo_score or 1500
-            io.write("<tr><td>", pos, "<td>", name, "<td>", victories or 0, "<td>", draws or 0, "<td>", defeats or 0, "<td>", math.floor(elo_score or 0), "<td>", timediff_string, "\n")
+            io.write("<tr><td>", pos, "<td>", escape_html(name), "<td>", victories or 0, "<td>", draws or 0, "<td>", defeats or 0, "<td>", math.floor(elo_score or 0), "<td>", timediff_string, "\n")
             pos = pos + 1
         end
     end
@@ -98,7 +112,7 @@ local get_bugreport_request = assert(db:prepare([[
 local function get_bugreport(game_id)
     local tmp = {}
     for bug_type, bug_msg in get_bugreport_request:bind(game_id):cols() do 
-        tmp["<b>" .. bug_type .. "</b><pre>" .. bug_msg .. "</pre>"] = 1 
+        tmp["<b>" .. bug_type .. "</b><pre>" .. escape_html(bug_msg) .. "</pre>"] = 1
     end
     local tmp2 = {}
     for k in tmp do table.insert(tmp2, k) end
@@ -150,11 +164,11 @@ do
     
     if start_time then
         io.write("<tr>",
-            "<td>", id, "<td>", ver, 
+            "<td>", id, "<td>", escape_html(ver),
             "<td>", os.date("%Y-%m-%d %H:%M:%S", start_time),
-            "<td>", pl1, "<td>", pl2,  
+            "<td>", escape_html(pl1), "<td>", escape_html(pl2),
             "<td>", timestring(duration), 
-            "<td>", result, 
+            "<td>", escape_html(result),
             "<td>", comment,
             "\n")
     end
@@ -201,7 +215,7 @@ table.sort(terrain_table, function (a, b) return a[2] > b[2] end)
 io.write("<table border=1>")
 io.write("<tr><td>terrain type<td>number of times used<td>percent share\n") 
 for k, v in ipairs(terrain_table) do
-    io.write(string.format("<tr><td>%s<td>%d<td>%.1f%%", v[1], v[2], v[2] / count * 100))
+    io.write(string.format("<tr><td>%s<td>%d<td>%.1f%%", escape_html(v[1]), v[2], v[2] / count * 100))
 end
 io.write("</table>")
 
@@ -219,7 +233,7 @@ table.sort(equipment_table, function (a, b) return a[2] > b[2] end)
 io.write("<table border=1>")
 io.write("<tr><td>weapon set<td>number of times used<td>percent share\n") 
 for k, v in ipairs(equipment_table) do
-    io.write(string.format("<tr><td>%s<td>%d<td>%.1f%%", v[1], v[2], v[2] / count * 100))
+    io.write(string.format("<tr><td>%s<td>%d<td>%.1f%%", escape_html(v[1]), v[2], v[2] / count * 100))
 end
 io.write("</table>")
 
@@ -302,7 +316,7 @@ for _, data in ipairs(version_statistics) do
 
     if tbl_count <= 1 or total_games >= 50 then
         io.write(string.format("<b>Version: %s, games played: %d, stability rating: %.2f%%</b><br>", 
-            data.version, total_games, (data.info.ok or 0) / total_games * 100))
+            escape_html(data.version), total_games, (data.info.ok or 0) / total_games * 100))
         if tbl_count <= 1 then
             io.write("<table border=1>")
             local tmp = {}
@@ -310,7 +324,7 @@ for _, data in ipairs(version_statistics) do
             table.sort(tmp, function(a, b) return a[2] > b[2] end)
 
             for _, v in ipairs(tmp) do
-                print("<tr><td>", v[2], "<td>", complete_crash_report[data.version .. ":" .. v[1]] or v[1])
+                print("<tr><td>", v[2], "<td>", escape_html(complete_crash_report[data.version .. ":" .. v[1]] or v[1]))
             end
             io.write("</table>")
         end
