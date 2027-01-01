@@ -323,7 +323,26 @@ void prepare_db()
 
         "create index ufo2000_debug_log_indx on ufo2000_debug_log (game, session, sender, id, type);",
 
-        "create index ufo2000_debug_packets_indx on ufo2000_debug_packets (session, game, param);"
+        "create index ufo2000_debug_packets_indx on ufo2000_debug_packets (session, game, param);",
+
+        // Keep only the newest entries of the tables that would become larger and larger
+        "delete from ufo2000_user_sessions where id < (select max(id) from ufo2000_user_sessions) - 100000;",
+
+        "delete from ufo2000_debug_packets where rowid < (select max(rowid) from ufo2000_debug_packets) - 10000;",
+
+        "delete from ufo2000_debug_log where rowid < (select max(rowid) from ufo2000_debug_log) - 1000000;",
+
+        "create trigger ufo2000_user_sessions_insert after insert on ufo2000_user_sessions begin "
+        "   delete from ufo2000_user_sessions where id < new.id - 100000; "
+        "end;",
+
+        "create trigger ufo2000_debug_packets_insert after insert on ufo2000_debug_packets begin "
+        "   delete from ufo2000_debug_packets where rowid < new.rowid - 10000; "
+        "end;",
+
+        "create trigger ufo2000_debug_log_insert after insert on ufo2000_debug_log begin "
+        "   delete from ufo2000_debug_log where rowid < new.rowid - 1000000; "
+        "end;"
     };
 
     for (int i = 0; i < (int)(sizeof(update_db) / sizeof(update_db[0])); i++) {

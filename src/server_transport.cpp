@@ -504,6 +504,7 @@ void ServerDispatch::Run(int sock)
             SaveChanges(0);
             double duration = get_time_diff(save_time, get_time());
             save_interval = 1000 + 10 * (duration < 6000 ? duration : 6000);
+            limit_log_size();
         }
 
         usleep(50000);

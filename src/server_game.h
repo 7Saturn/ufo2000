@@ -68,6 +68,7 @@ private:
     std::deque<Packet>::size_type m_written;    //!< number of written packets
     std::string::size_type m_packets_size;      //!< memory in bytes
     long int m_last_packet;                     //!< number of the last packet
+    unsigned long m_size;                       //!< size of all packets in bytes
 
     //! Pointers to clients, NULL if a client is not active
     ServerClientUfo *players[2];
@@ -79,8 +80,8 @@ private:
     void WriteDetails(const Packet &packet);
     void ForgetWrittenPackets();
 
-    Server_Game_UFO(long int _game_id, long int last_packet)
-        : game_id(_game_id), m_written(0), m_packets_size(0), m_last_packet(last_packet)
+    Server_Game_UFO(long int _game_id, long int last_packet, unsigned long size)
+        : game_id(_game_id), m_written(0), m_packets_size(0), m_last_packet(last_packet), m_size(size)
     {
         players[0] = NULL;
         players[1] = NULL;

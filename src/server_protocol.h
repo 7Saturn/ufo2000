@@ -60,6 +60,9 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #ifdef ENABLE_UFO2K_SERVER
 
+//! Maximum length of the information about a client in the database, for example its version
+#define CLIENT_INFO_SIZE_LIMIT 100
+
 class Server_Game_UFO;
 
 class ServerClientUfo: public ServerClient
@@ -68,12 +71,20 @@ class ServerClientUfo: public ServerClient
     bool                   m_busy;
     bool                   m_login_delayed;
     bool                   m_invalid_packet; //!< has been reported in the log
+    bool                   m_slowed_down;    //!< has been reported in the log
     std::string            m_realm;
     std::string            m_system;
     std::string            m_version;
 
-    double                 m_lobby_traffic;      //!< see check_lobby_traffic()
-    double                 m_lobby_traffic_time;
+    //! Amount of data that a client has sent recently
+    class Traffic {
+        double m_amount;
+        double m_time;
+    public:
+        Traffic() : m_amount(0), m_time(0) { }
+        bool check(double size, double limit, double rate);
+    };
+    Traffic                m_lobby_traffic;  //!< see check_lobby_traffic()
 
     //! Match from the database that is sent to the client, see send_more_data()
     struct StoredMatch {
@@ -95,7 +106,7 @@ public:
     
     ServerClientUfo(ServerDispatch *d, int s)
         : ServerClient(d, s), m_busy(false), m_login_delayed(false),
-          m_invalid_packet(false), m_lobby_traffic(0), m_lobby_traffic_time(0),
+          m_invalid_packet(false), m_slowed_down(false),
           game(NULL), session_id(0), debug_game_id(0), position(0) { }
     virtual ~ServerClientUfo();
     bool recv_packet(unsigned int id, const std::string &packet);
@@ -123,6 +134,7 @@ public:
 private:
     void logout();
     bool check_lobby_traffic(int size);
+    bool check_stored_traffic(int size, int limit);
     bool is_repeated_request(long int game_id, bool watch_only);
     void start_sending_match(long int game_id, bool watch_only, long int seen_packet);
     bool add_user(const std::string &username, const std::string &password);

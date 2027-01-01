@@ -27,6 +27,20 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 std::map<long int, Server_Game_UFO *> Server_Game_UFO::active_games;
 
+//! Space in bytes that is needed for a packet in addition to its data
+#define PACKET_COST 100
+
+//! Maximum size of a match in bytes. This is enough for about 200 turns with the largest map
+//! and 20 soldiers on each side. Usually, it is enough for more than 600
+#define MATCH_SIZE_LIMIT (256 * PACKET_SIZE_LIMIT)
+
+//! Memory in bytes that a match can use for packets that are not saved yet. This is enough
+//! for several hours, even if the database does not work the whole time
+#define UNSAVED_PACKETS_LIMIT (32 * PACKET_SIZE_LIMIT)
+
+//! Maximum number of matches without players that are kept because they are not saved yet
+#define UNSAVED_GAMES_LIMIT 100
+
 long int Server_Game_UFO::CreateGame(std::string playername1,std::string playername2)
 {
 //    sqlite3::connection db_conn(DB_FILENAME);
@@ -85,9 +99,15 @@ bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
     player->stop_sending_match();
 
     int position = 0;
-    long int last_packet = 0;
+    long int last_packet = 0, size = 0;
     try {
-        last_packet = db_conn.executeint32("select max(id) from ufo2000_game_packets where game=%d;", game_id);
+        // Not all packets are stored, so the last one may have a higher number than the last
+        // one in the table
+        last_packet = db_conn.executeint32("select max(last_received_packed,"
+            " (select ifnull(max(id), 0) from ufo2000_game_packets where game=%d)) from ufo2000_games where id=%d;",
+            game_id, game_id);
+        size = db_conn.executeint32("select sum(length(command) + %d) from ufo2000_game_packets where game=%d;",
+            PACKET_COST, game_id);
         position = db_conn.executeint32(
         "select position from ufo2000_game_players where game=%d and player='%q';",
         game_id,player->m_name.c_str());
@@ -101,7 +121,7 @@ bool Server_Game_UFO::ActivatePlayer(int game_id,ServerClientUfo* player)
     }
 
     if (active_games.find(game_id) == active_games.end()) {
-        active_games[game_id]=new Server_Game_UFO(game_id, last_packet);
+        active_games[game_id]=new Server_Game_UFO(game_id, last_packet, size);
         server_log("Game %d activated.\n", game_id);
     }
     player->position = position;
@@ -143,17 +163,21 @@ void Server_Game_UFO::WritePackets()
         while (m_written < m_packets.size() && db_conn.intransaction()) {
             const Packet &packet = m_packets[m_written];
 
-            sqlite3::command sql_cmd(db_conn, "\
-                insert or replace into ufo2000_game_packets\
-                (game, id, sender, time, command, packet_type, session) values \
-                (?, ?, ?, julianday('now'), ?, ?, ?);");
-            sql_cmd.parameters.push_back(sqlite3::parameter(1, (long long int)game_id));
-            sql_cmd.parameters.push_back(sqlite3::parameter(2, (int)packet.id));
-            sql_cmd.parameters.push_back(sqlite3::parameter(3, packet.sender));
-            sql_cmd.parameters.push_back(sqlite3::parameter(4, (const void *)packet.data.data(), packet.data.size()));
-            sql_cmd.parameters.push_back(sqlite3::parameter(5, packet.type));
-            sql_cmd.parameters.push_back(sqlite3::parameter(6, (long long int)packet.session_id));
-            sql_cmd.executenonquery();
+            // The debug info is already in ufo2000_debug_log, and nobody needs it to continue
+            // the match
+            if (packet.type != SRV_SAVE_DEBUG_INFO) {
+                sqlite3::command sql_cmd(db_conn, "\
+                    insert or replace into ufo2000_game_packets\
+                    (game, id, sender, time, command, packet_type, session) values \
+                    (?, ?, ?, julianday('now'), ?, ?, ?);");
+                sql_cmd.parameters.push_back(sqlite3::parameter(1, (long long int)game_id));
+                sql_cmd.parameters.push_back(sqlite3::parameter(2, (int)packet.id));
+                sql_cmd.parameters.push_back(sqlite3::parameter(3, packet.sender));
+                sql_cmd.parameters.push_back(sqlite3::parameter(4, (const void *)packet.data.data(), packet.data.size()));
+                sql_cmd.parameters.push_back(sqlite3::parameter(5, packet.type));
+                sql_cmd.parameters.push_back(sqlite3::parameter(6, (long long int)packet.session_id));
+                sql_cmd.executenonquery();
+            }
             m_written++;
 
             WriteDetails(packet);
@@ -203,7 +227,8 @@ void Server_Game_UFO::WriteDetails(const Packet &packet)
         }
 
         if(strstr(packet.data.c_str(), "UFO2000 REVISION OF YOUR OPPONENT: ")) {
-            db_conn.executenonquery("update ufo2000_games set client_version='%q' where id=%d;",packet.data.c_str()+strlen("UFO2000 REVISION OF YOUR OPPONENT: "), game_id);
+            std::string version = packet.data.substr(strlen("UFO2000 REVISION OF YOUR OPPONENT: "), CLIENT_INFO_SIZE_LIMIT);
+            db_conn.executenonquery("update ufo2000_games set client_version='%q' where id=%d;", version.c_str(), game_id);
         }
         if(strstr(packet.data.c_str(), "crc error") || strstr(packet.data.c_str(), "assert")) {
             db_conn.executenonquery("update ufo2000_games set error='%q' where id=%d;", packet.data.c_str(), game_id);
@@ -244,16 +269,6 @@ void Server_Game_UFO::WriteDetails(const Packet &packet)
         LOG_EXCEPTION(ex.what());
     }
 }
-
-//! Memory in bytes that is needed for a packet in addition to its data
-#define PACKET_COST 100
-
-//! Memory in bytes that a match can use for packets that are not saved yet. This is enough
-//! for several hours, even if the database does not work the whole time
-#define UNSAVED_PACKETS_LIMIT (32 * PACKET_SIZE_LIMIT)
-
-//! Maximum number of matches without players that are kept because they are not saved yet
-#define UNSAVED_GAMES_LIMIT 100
 
 /**
  * Remove all packets from memory that have been written to the database
@@ -318,6 +333,16 @@ const Server_Game_UFO::Packet *Server_Game_UFO::GetUnsavedPacket(long int game_i
 
 void Server_Game_UFO::PacketToServer(ServerClientUfo* sender, int packet_type, const std::string &packet)
 {
+    if (packet_type != SRV_SAVE_DEBUG_INFO) {
+        if (m_size > MATCH_SIZE_LIMIT) {
+            server_log("too much data in match %ld, closing the connection of '%s'\n",
+                game_id, sender->m_name.c_str());
+            sender->m_error = true;
+            return;
+        }
+        m_size += PACKET_COST + packet.size();
+    }
+
     Packet new_packet;
     new_packet.id         = ++m_last_packet;
     new_packet.sender     = sender->position;
