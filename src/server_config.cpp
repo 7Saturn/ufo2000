@@ -47,7 +47,8 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #define SERVER_LOG_FILENAME "ufo2000-srv.log"
 #endif
 
-sqlite3::connection db_conn(DB_FILENAME, DB_BUSY_TIMEOUT);
+//! Not open until prepare_db(), because daemonize() closes all files
+sqlite3::connection db_conn;
 
 static std::map<std::string, unsigned long *> config_variables;
 
