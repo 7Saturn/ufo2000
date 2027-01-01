@@ -79,6 +79,9 @@ SERVER_CONFIG_VARIABLE(username_size_limit,     25);
 SERVER_CONFIG_VARIABLE(packet_size_limit,       65536);
 // Maximum size of the log file in bytes (0 = no limit), see limit_log_size()
 SERVER_CONFIG_VARIABLE(log_size_limit,          10000000);
+// Maximum size of all stored matches in bytes (0 = no limit), see
+// Server_Game_UFO::DeleteOldGames()
+SERVER_CONFIG_VARIABLE(matches_size_limit,      1000000000);
 // Daemonize or not (on unixen)
 SERVER_CONFIG_VARIABLE(daemonize,           1);
 
@@ -211,9 +214,9 @@ void load_config(const std::string &pathname)
             server_log_pathname.assign(val);
         } else if (config_variables.find(var) != config_variables.end()) {
             unsigned long old = *config_variables[var];
-            *config_variables[var] = atoi(val.c_str());
+            *config_variables[var] = strtoul(val.c_str(), NULL, 10);
             if (old != *config_variables[var])
-                server_log("config variable '%s' changed to %d\n", var.c_str(), *config_variables[var]);
+                server_log("config variable '%s' changed to %lu\n", var.c_str(), *config_variables[var]);
         } else {
             server_log("unrecognized variable in config: %s\n", var.c_str());
         }

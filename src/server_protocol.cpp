@@ -768,6 +768,10 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
         case SRV_GAME_REPLAY_REQUEST: {
             long int game_id = atol(packet.c_str());
             if (is_repeated_request(game_id, true)) break;
+            if (!Server_Game_UFO::IsStored(game_id)) {
+                send_packet_back(SRV_MESSAGE, "server: There is no stored match with this number");
+                break;
+            }
 
             debug_game_id = game_id;
             send_packet_back(SRV_GAME_RECOVERY_START, "1");
@@ -786,9 +790,13 @@ bool ServerClientUfo::recv_packet(unsigned int id, const std::string &raw_packet
                 break;
             }
             if (is_repeated_request(game_id, false)) break;
+            if (!Server_Game_UFO::IsStored(game_id)) {
+                send_packet_back(SRV_MESSAGE, "server: There is no stored match that you can continue");
+                break;
+            }
 
             debug_game_id = game_id;
-            if (game_id > 0 && Server_Game_UFO::ActivatePlayer(game_id, this)) {
+            if (Server_Game_UFO::ActivatePlayer(game_id, this)) {
                 tcp_set_timeout(m_socket, MATCH_TIMEOUT);
                 send_packet_back(SRV_GAME_RECOVERY_START, position == 1 ? "1" : "2");
                 start_sending_match(game_id, false, seen_packet);

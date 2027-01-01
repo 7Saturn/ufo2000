@@ -43,6 +43,7 @@ extern unsigned long g_srv_login_time_limit;
 extern unsigned long g_srv_username_size_limit;
 extern unsigned long g_srv_packet_size_limit;
 extern unsigned long g_srv_log_size_limit;
+extern unsigned long g_srv_matches_size_limit;
 extern unsigned long g_srv_daemonize;
 extern sqlite3::connection db_conn;
 
