@@ -133,7 +133,7 @@ SRCS = bullet.cpp cell.cpp config.cpp connect.cpp crc32.cpp           \
        aphoton.c awin95.c decode.c encode.c io.c jpgalleg.c scale2x.c
 
 SRCS_SERVER = server_config.cpp server_main.cpp server_protocol.cpp   \
-              server_config.cpp \
+              server_password.cpp                                     \
               server_game.cpp packet_format.cpp md5.c                 \
               server_transport.cpp server_socket.cpp $(SRCS_LUALIB)   \
               sqlite3_command.cpp sqlite3_connection.cpp              \

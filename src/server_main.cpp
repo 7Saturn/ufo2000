@@ -29,6 +29,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include <signal.h>
 #include "server.h"
 #include "server_config.h"
+#include "server_password.h"
 #include "server_socket.h"
 
 #ifdef WIN32
@@ -347,6 +348,7 @@ static bool prepare_db()
             server_log("Error executing '%s': %s\n", update_db[i], ex.what());
         }
     }
+    convert_passwords();
     begin_changes();
     return true;
 }
